@@ -65,9 +65,6 @@ export interface SessionValidation {
 	rateLimitRetryAfterSeconds?: number | undefined;
 }
 
-/** scope persistence payload — a complete snapshot of the active set. */
-export const KB_SCOPE_ENTRY_TYPE = "kb-scope";
-
 /** Tool-side wording for a dropped KB. Exhaustive with no default: a new
  * `NotebookProblem` kind from a primitives release fails typecheck here —
  * the same discipline as writeVerdicts — instead of silently worded as
@@ -82,23 +79,6 @@ function notebookProblemWarning(problem: NotebookProblem): string {
 	problem satisfies never;
 }
 
-/** Latest `kb-scope` entry wins; none → undefined (caller falls back to defaultKBs). */
-export function latestPersistedScope(
-	entries: { type: string; customType?: string; data?: unknown }[],
-): string[] | undefined {
-	for (let i = entries.length - 1; i >= 0; i--) {
-		const entry = entries[i];
-		if (entry?.type === "custom" && entry.customType === KB_SCOPE_ENTRY_TYPE) {
-			const data = entry.data as { active?: unknown } | undefined;
-			if (Array.isArray(data?.active)) {
-				return data.active.filter((n): n is string => typeof n === "string");
-			}
-			return [];
-		}
-	}
-	return undefined;
-}
-
 /** Scope filter shared by startup validation and /tree re-resolution:
  * warn-and-drop unknown names (no global-default fallback), warn-and-drop
  * stale/encrypted names, keep valid siblings. */
@@ -109,7 +89,10 @@ export function resolveValidatedScope(
 	warnings: string[],
 ): string[] {
 	const scope: string[] = [];
+	const seen = new Set<string>();
 	for (const name of requested) {
+		if (seen.has(name)) continue;
+		seen.add(name);
 		if (!settings.kbs.some((kb) => kb.name === name)) {
 			// Project-file unknown names: warn and drop, keep valid siblings;
 			// never fall back to the global default.
@@ -145,8 +128,8 @@ export function degradedValidation(errors: string[]): SessionValidation {
 /** Rate-limited session: settings parsed, but the kernel is inside a 429 lock
  * the extension must not extend — validation skipped both kernel calls. Shape
  * errors stay empty so tool calls reach the gate's cooldown refusal (deadline
- * + Retry-After) instead of a config-degraded refusal; `/kb` re-validates for
- * real once the cooldown expires. Config problems still win: a broken settings
+ * + Retry-After) instead of a config-degraded refusal; `/kb status`
+ * re-validates for real once the cooldown expires. Config problems still win: a broken settings
  * file degrades exactly as it would without a lock. */
 export function rateLimitedValidation(input: {
 	loaded: LoadedSettings;
@@ -167,7 +150,7 @@ export function rateLimitedValidation(input: {
 		scope: [],
 		defaultKBs: configuredDefaultKBs(project, settings),
 		warnings: [
-			"kernel is rate-limited (429 cooldown) — validation skipped so the lock is not extended; run /kb after the cooldown expires to re-validate",
+			"kernel is rate-limited (429 cooldown) — validation skipped so the lock is not extended; run /kb status after the cooldown expires to re-validate",
 		],
 		authFailed: false,
 		lsNotebooksOk: false,
@@ -176,7 +159,7 @@ export function rateLimitedValidation(input: {
 }
 
 /**
- * The full startup validation pass. Also the `/kb` recovery hook's body:
+ * The full startup validation pass. Also the `/kb status` recovery hook's body:
  * re-running it re-reads settings and updates every cached verdict.
  */
 export async function runSessionValidation(input: {
@@ -238,7 +221,7 @@ export async function runSessionValidation(input: {
 	} catch (err) {
 		// Fail-closed: the only throw site is the listing call itself, which
 		// precedes resolution — the valid set is untouched/empty; every tool
-		// call's `kb` name is rejected as not-in-scope until /kb recovery
+		// call's `kb` name is rejected as not-in-scope until /kb status recovery
 		// re-runs validation. A 429 here is the kernel's live per-IP lock
 		// (reachable at startup: the in-process cooldown is deliberately not
 		// persisted), so the refusal must name the lock, not "stale or
@@ -261,13 +244,13 @@ export async function runSessionValidation(input: {
 		};
 		if (cause?.kind === "rate-limit") {
 			warnings.push(
-				"kernel is rate-limited (429 lock) — the notebook listing was refused; no KBs are valid until /kb re-validates after the lock expires",
+				"kernel is rate-limited (429 lock) — the notebook listing was refused; no KBs are valid until /kb status re-validates after the lock expires",
 			);
 			result.skippedDueToRateLimit = true;
 			result.rateLimitRetryAfterSeconds = cause.retryAfterSeconds;
 		} else {
 			warnings.push(
-				`lsNotebooks failed (${err instanceof Error ? err.message : String(err)}) — no KBs are valid until /kb re-validates`,
+				`lsNotebooks failed (${err instanceof Error ? err.message : String(err)}) — no KBs are valid until /kb status re-validates`,
 			);
 		}
 		return result;

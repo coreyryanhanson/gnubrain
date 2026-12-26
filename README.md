@@ -119,8 +119,8 @@ after the install; merge, don't replace):
 }
 ```
 
-`name` is what you and the agent call the KB (no spaces or `/`; `all`,
-`tools`, and `kbs` are reserved). `defaultKBs` is what is in scope when a
+`name` is what you and the agent call the KB (no spaces or `/`; reserved
+names are rejected at config load). `defaultKBs` is what is in scope when a
 session starts; with it absent, nothing is in scope until you run
 `/kb all on`. Register as many notebooks as you like.
 
@@ -148,10 +148,10 @@ green and an answer cites your own notes, you're done.
 
 | Command | Effect |
 | --- | --- |
-| `/kb` | Show current scope and tool state |
+| `/kb` / `/kb --help` | Show the root `/kb` help page |
+| `/kb status` | Re-validate and show current scope and tool state |
 | `/kb <name> on` / `off` | Toggle one KB in or out of scope |
 | `/kb all on` / `off` | Toggle every valid KB |
-| `/kb tools` | Print the tool state |
 | `/kb tools read` | Read-only: write tool masked out |
 | `/kb tools write` | Read + write |
 | `/kb tools off` | Disable GNUbrain's tools for this session |

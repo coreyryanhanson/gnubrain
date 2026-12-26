@@ -6,6 +6,28 @@
 
 import type { SessionValidation } from "./validation.js";
 
+/** scope persistence payload — a complete snapshot of the active set. */
+export const KB_SCOPE_ENTRY_TYPE = "kb-scope";
+
+/** Latest `kb-scope` entry wins; none → undefined (caller falls back to
+ * defaultKBs). A malformed entry (active not an array) fails closed as []
+ * rather than resurrecting defaults. */
+export function latestPersistedScope(
+	entries: { type: string; customType?: string; data?: unknown }[],
+): string[] | undefined {
+	for (let i = entries.length - 1; i >= 0; i--) {
+		const entry = entries[i];
+		if (entry?.type === "custom" && entry.customType === KB_SCOPE_ENTRY_TYPE) {
+			const data = entry.data as { active?: unknown } | undefined;
+			if (Array.isArray(data?.active)) {
+				return data.active.filter((n): n is string => typeof n === "string");
+			}
+			return [];
+		}
+	}
+	return undefined;
+}
+
 /** `query`/`search` take an array of names; every other tool exactly one. */
 export type KbArity = "array" | "single";
 
@@ -17,7 +39,12 @@ export const EMPTY_SCOPE_MESSAGE =
 /** Rate-limit-skip wording — shared by the named-KB refusal (kbNameProblem)
  * and the `kbs` discovery form, which has no name to re-validate. */
 export const RATE_LIMIT_SKIP_MESSAGE =
-	"session validation was skipped while the kernel was rate-limited — run /kb to re-validate";
+	"session validation was skipped while the kernel was rate-limited — run /kb status to re-validate";
+
+/** Listing-failure wording — shared by the named-KB refusal and the scope
+ * toggles, which cannot resolve a valid set when the listing failed. */
+export const NOTEBOOK_LISTING_FAILED_MESSAGE =
+	"the notebook listing failed at session start (auth or connectivity; see the session warnings). Fix baseUrl/apiToken, then run /kb status";
 
 /** Readiness wording, shared by all four tool registrations. */
 export const NOT_READY_VALIDATION =
@@ -53,9 +80,9 @@ export function kbNameProblem(
 ): string | undefined {
 	// A validation skipped under an armed 429 cooldown has an empty valid set
 	// by design — the KB is neither stale nor encrypted, so naming the skip is
-	// the only honest refusal. /kb re-validates once the cooldown expires.
+	// the only honest refusal. /kb status re-validates once the cooldown expires.
 	if (validation.skippedDueToRateLimit === true) {
-		return `${RATE_LIMIT_SKIP_MESSAGE} '${name}'`;
+		return RATE_LIMIT_SKIP_MESSAGE;
 	}
 	// The listing itself failed (bad token, wrong baseUrl, transport drop):
 	// same doctrine as the rate-limit arm — the KB is neither stale nor
@@ -64,7 +91,7 @@ export function kbNameProblem(
 	// a degraded validation (broken settings file) also carries
 	// lsNotebooksOk false, and its problem is config, not the listing.
 	if (validation.settings !== undefined && validation.lsNotebooksOk === false) {
-		return `KB '${name}' is unavailable — the notebook listing failed at session start (auth or connectivity; see the session warnings). Fix baseUrl/apiToken, then run /kb`;
+		return `KB '${name}' is unavailable — ${NOTEBOOK_LISTING_FAILED_MESSAGE}`;
 	}
 	if (validation.validKBs.has(name)) return undefined;
 	if (!validation.settings?.kbs.some((entry) => entry.name === name)) {
@@ -119,7 +146,7 @@ export function resolveKbParam(
 		if (!validation.scope.includes(name)) {
 			return {
 				ok: false,
-				message: `'${name}' exists but is not in the active scope — activate it with /kb, or change gnubrain.defaultKBs in settings`,
+				message: `'${name}' exists but is not in the active scope — activate it with /kb <name> on, or change gnubrain.defaultKBs in settings`,
 			};
 		}
 	}

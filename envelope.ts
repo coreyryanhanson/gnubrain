@@ -199,7 +199,7 @@ export function rateLimitRefusalEnvelope(
 			`another client — your token is probably correct. Do not change the ` +
 			`token or settings, and do not retry. Report the lockout to the user ` +
 			`and pause kb work until the stated window passes. Wait out the lock ` +
-			`first, then /kb.`,
+			`first, then /kb status.`,
 	);
 }
 
@@ -215,12 +215,12 @@ export function textResult(envelope: Envelope): {
 	};
 }
 
-/** breaker refusal — fail-fast, names the token fix and the /kb recovery. */
+/** breaker refusal — fail-fast, names the token fix and /kb status recovery. */
 export function breakerRefusalEnvelope(): Envelope {
 	return refusedEnvelope(
 		`SiYuan auth circuit breaker tripped after ${BREAKER_THRESHOLD} consecutive auth failures — ` +
 			`all kb calls are refused locally with zero kernel calls. Fix the ` +
-			`apiToken in the global settings file, then run /kb to re-validate.`,
+			`apiToken in the global settings file, then run /kb status to re-validate.`,
 	);
 }
 

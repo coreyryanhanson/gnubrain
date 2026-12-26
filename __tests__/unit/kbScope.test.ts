@@ -3,7 +3,7 @@
 // refusal arms ride these exact sentences).
 
 import { describe, expect, it } from "vitest";
-import { resolveKbParam } from "../../kbScope.js";
+import { latestPersistedScope, resolveKbParam } from "../../kbScope.js";
 import { validation } from "./fixtures.js";
 
 describe("kb param contract", () => {
@@ -71,7 +71,7 @@ describe("kb param contract", () => {
 		const result = resolveKbParam("projects", "single", v);
 		expect(result.ok).toBe(false);
 		expect(!result.ok && result.message).toBe(
-			"'projects' exists but is not in the active scope — activate it with /kb, or change gnubrain.defaultKBs in settings",
+			"'projects' exists but is not in the active scope — activate it with /kb <name> on, or change gnubrain.defaultKBs in settings",
 		);
 	});
 
@@ -116,5 +116,32 @@ describe("kb param contract", () => {
 			ok: false,
 			message,
 		});
+	});
+});
+
+describe("latestPersistedScope", () => {
+	it("returns the latest kb-scope entry's active set", () => {
+		const entries = [
+			{ type: "custom", customType: "kb-scope", data: { active: ["a"] } },
+			{ type: "message" },
+			{
+				type: "custom",
+				customType: "kb-scope",
+				data: { active: ["b", "c"] },
+			},
+		];
+		expect(latestPersistedScope(entries)).toEqual(["b", "c"]);
+	});
+
+	it("returns undefined when no kb-scope entry exists", () => {
+		expect(latestPersistedScope([{ type: "message" }])).toBeUndefined();
+	});
+
+	it("fails closed as [] when the latest entry's active is malformed", () => {
+		const entries = [
+			{ type: "custom", customType: "kb-scope", data: { active: ["a"] } },
+			{ type: "custom", customType: "kb-scope", data: { active: "b" } },
+		];
+		expect(latestPersistedScope(entries)).toEqual([]);
 	});
 });

@@ -1,9 +1,18 @@
 // /kb command — scope print, single-name and set-wide toggles, and the
-// /kb tools toolset dispatcher. Pure dispatch: recovery (re-validation),
-// persistence, and the actual toolset enable/disable happen in index.ts
-// before/after this returns.
+// /kb tools toolset dispatcher. Pure dispatch: recovery (re-validation) runs
+// before this is called; persistence and the actual toolset enable/disable
+// happen in index.ts around it. Routing, grammar validation and refusal wording
+// belong to the pi-input spec (kbSpec.ts); this module receives the routed
+// path and pre-split tokens.
 
-import { kbNameProblem, renderScopeList } from "./kbScope.js";
+import { configRefusalEnvelope } from "./envelope.js";
+import type { KbCommandPath } from "./kbSpec.js";
+import {
+	kbNameProblem,
+	NOTEBOOK_LISTING_FAILED_MESSAGE,
+	RATE_LIMIT_SKIP_MESSAGE,
+	renderScopeList,
+} from "./kbScope.js";
 import type { SessionValidation } from "./validation.js";
 
 interface KbCommandResult {
@@ -17,11 +26,6 @@ interface KbCommandResult {
 	newWritesEnabled: boolean | undefined;
 }
 
-const USAGE =
-	"usage: /kb — print scope; /kb <name> on|off — toggle a KB; /kb all on|off — toggle the whole valid set; /kb tools [read|write|off] — set the tool state";
-const TOOLS_USAGE =
-	"usage: /kb tools — print tool state; /kb tools read — read tools only; /kb tools write — read + write; /kb tools off — all kb tools off";
-
 // No scope or toolset change — every read-only / no-op return shares this.
 const NO_CHANGE = {
 	newScope: undefined,
@@ -29,38 +33,91 @@ const NO_CHANGE = {
 	newWritesEnabled: undefined,
 } as const;
 
-export function dispatchKbCommand(
-	args: string,
-	validation: SessionValidation,
-	/** Bare `/kb` appends one toolset-state line per registered toolset
+export function dispatchKbCommand(input: {
+	path: KbCommandPath;
+	tokens: readonly string[];
+	validation: SessionValidation;
+	/** `/kb status` appends one toolset-state line per registered toolset
 	 * (tool-masking record — a masked toolset is printed, never silent). */
-	toolsetLines: string[],
+	toolsetLines: string[];
 	/** Live toolset state — the /kb tools verbs are state setters over it.
-	 * Required: the registered default is both-on, and a defaulted arg here
+	 * Required: the registered default is both-on, and a defaulted field
 	 * would let a test simulate a state production never has. */
-	readsEnabled: boolean,
-	writesEnabled: boolean,
+	readsEnabled: boolean;
+	writesEnabled: boolean;
+}): KbCommandResult {
+	const {
+		path,
+		tokens,
+		validation,
+		toolsetLines,
+		readsEnabled,
+		writesEnabled,
+	} = input;
+	switch (path) {
+		case "status": {
+			if (tokens.length !== 0) {
+				throw new Error(`malformed /kb status tokens: [${tokens.join(", ")}]`);
+			}
+			return {
+				...NO_CHANGE,
+				message: scopeSummary(validation, toolsetLines),
+				severity: "info",
+			};
+		}
+		case "toggle": {
+			const [name, verb] = tokens;
+			if (
+				tokens.length !== 2 ||
+				name === undefined ||
+				(verb !== "on" && verb !== "off")
+			) {
+				throw new Error(`malformed /kb toggle tokens: [${tokens.join(", ")}]`);
+			}
+			return dispatchToggle(name, verb, validation);
+		}
+		case "tools/set": {
+			const [verb] = tokens;
+			if (
+				tokens.length !== 1 ||
+				(verb !== "read" && verb !== "write" && verb !== "off")
+			) {
+				throw new Error(
+					`malformed /kb tools/set tokens: [${tokens.join(", ")}]`,
+				);
+			}
+			return dispatchToolsSet(verb, readsEnabled, writesEnabled);
+		}
+	}
+}
+
+/** A session whose validation could not produce a trustworthy valid set names
+ * that cause on every scope toggle instead of misreporting an unknown KB or an
+ * empty valid set. Toolset verbs are unaffected (they read no KB scope). */
+function degradedScopeProblem(
+	validation: SessionValidation,
+): string | undefined {
+	if (validation.shapeErrors.length > 0) {
+		return configRefusalEnvelope(validation.shapeErrors).message;
+	}
+	if (validation.skippedDueToRateLimit === true) {
+		return RATE_LIMIT_SKIP_MESSAGE;
+	}
+	if (validation.settings !== undefined && validation.lsNotebooksOk === false) {
+		return NOTEBOOK_LISTING_FAILED_MESSAGE;
+	}
+	return undefined;
+}
+
+function dispatchToggle(
+	name: string,
+	verb: "on" | "off",
+	validation: SessionValidation,
 ): KbCommandResult {
-	const parts = args.trim().split(/\s+/).filter(Boolean);
-	if (parts.length === 0) {
-		return {
-			...NO_CHANGE,
-			message: scopeSummary(validation, toolsetLines),
-			severity: "info",
-		};
+	const degraded = degradedScopeProblem(validation);
+	if (degraded !== undefined) {
+		return { ...NO_CHANGE, message: degraded, severity: "error" };
 	}
-	if (parts[0] === "tools") {
-		return dispatchTools(
-			parts.slice(1),
-			readsEnabled,
-			writesEnabled,
-			toolsetLines,
-		);
-	}
-	if (parts.length !== 2 || (parts[1] !== "on" && parts[1] !== "off")) {
-		return { ...NO_CHANGE, message: USAGE, severity: "error" };
-	}
-	const [name, verb] = parts as [string, "on" | "off"];
 	const turningOn = verb === "on";
 	if (name === "all") {
 		const fullSet = (validation.settings?.kbs ?? []).flatMap((kb) =>
@@ -96,52 +153,40 @@ export function dispatchKbCommand(
 // command per state. `write` targets read+write (the requires-cascade
 // pulls reads on with it); `read` targets read-only (an explicit write
 // disable); `off` masks both.
-function dispatchTools(
-	verbs: string[],
+const TOOLSET_TARGETS = {
+	read: {
+		reads: true,
+		writes: false,
+		same: "kb tools already read-only",
+		changed:
+			"kb tools read-only — write toolset masked (/kb tools write re-enables)",
+	},
+	write: {
+		reads: true,
+		writes: true,
+		same: "kb tools already read+write",
+		changed: "kb tools read+write — write toolset on (reads cascaded on)",
+	},
+	off: {
+		reads: false,
+		writes: false,
+		same: "kb tools already off",
+		changed:
+			"kb tools off — all kb toolsets masked (/kb tools read|write re-enables)",
+	},
+} as const;
+
+function dispatchToolsSet(
+	verb: "read" | "write" | "off",
 	readsEnabled: boolean,
 	writesEnabled: boolean,
-	toolsetLines: string[],
 ): KbCommandResult {
-	if (verbs.length === 0) {
-		return {
-			...NO_CHANGE,
-			message: toolsetLines.join("\n"),
-			severity: "info",
-		};
-	}
-	const verb = verbs[0];
-	if (
-		verbs.length > 1 ||
-		(verb !== "read" && verb !== "write" && verb !== "off")
-	) {
-		return { ...NO_CHANGE, message: TOOLS_USAGE, severity: "error" };
-	}
-	const target =
-		verb === "write"
-			? { reads: true, writes: true }
-			: verb === "read"
-				? { reads: true, writes: false }
-				: { reads: false, writes: false };
+	const target = TOOLSET_TARGETS[verb];
 	if (readsEnabled === target.reads && writesEnabled === target.writes) {
-		return {
-			...NO_CHANGE,
-			message:
-				verb === "write"
-					? "kb tools already read+write"
-					: verb === "read"
-						? "kb tools already read-only"
-						: "kb tools already off",
-			severity: "info",
-		};
+		return { ...NO_CHANGE, message: target.same, severity: "info" };
 	}
-	const message =
-		verb === "write"
-			? "kb tools read+write — write toolset on (reads cascaded on)"
-			: verb === "read"
-				? "kb tools read-only — write toolset masked (/kb tools write re-enables)"
-				: "kb tools off — all kb toolsets masked (/kb tools read|write re-enables)";
 	return {
-		message,
+		message: target.changed,
 		severity: "info",
 		newScope: undefined,
 		newReadsEnabled: target.reads,
@@ -176,7 +221,7 @@ function scopeSummary(
 ): string {
 	const lines = [`scope: ${renderScopeList(validation.scope)}`];
 	// Degradation reasons (shape errors, incl. a revalidate that degraded):
-	// bare /kb is the diagnostic surface — never print the degraded scope
+	// /kb status is the diagnostic surface — never print the degraded scope
 	// without naming why.
 	lines.push(...validation.shapeErrors);
 	// Warn-and-drop reasons (unknown config name, stale/encrypted notebook):

@@ -42,6 +42,8 @@ SIYUAN_INTEGRATION=1 SIYUAN_API_TOKEN=<token> SIYUAN_BASE_URL=<origin> \
 - **NodeNext ESM: import local modules with a `.js` extension even though the
   files are `.ts`** — `import { guardCall } from "./gate.js"`, and in tests
   `"../../tools.js"`. Getting this wrong is the most common breakage.
+  `allowImportingTsExtensions` is enabled only because `pi-input` ships `.ts`
+  sources; local imports still use `.js` (pinned by the boundary suite).
 - **Flat layout.** Every module lives at the repo root (no `src/`); npm
   publishes `*.ts` at the root. Put new modules at the root and keep them flat.
 - TypeScript is strict plus `noUncheckedIndexedAccess` and
@@ -107,8 +109,9 @@ SIYUAN_INTEGRATION=1 SIYUAN_API_TOKEN=<token> SIYUAN_BASE_URL=<origin> \
   (new pin, changed statements) takes precedence over any gnubrain release
   built on it. On this repo's side, re-read the tool-side kernel-fact list
   under "Version coupling" below — one grep-able list, not a re-derivation.
-  Same re-verify discipline for `node-sql-parser` and `pi-tool-masking` (both
-  exact-pinned; re-run their certification/toolset cases).
+  Same re-verify discipline for `node-sql-parser`, `pi-input`, and
+  `pi-tool-masking` (all exact-pinned; re-run their certification/spec/toolset
+  cases).
 - **Deployment posture** (not re-derivable from this repo): non-empty SiYuan
   access auth code — never `ACCESS_AUTH_CODE_BYPASS=true`; kernel port bound
   to the VM-facing interface only; one kernel per workspace (dual writers =
@@ -117,13 +120,17 @@ SIYUAN_INTEGRATION=1 SIYUAN_API_TOKEN=<token> SIYUAN_BASE_URL=<origin> \
 ## Architecture
 
 `index.ts` is the entry (`register(pi, deps)`): session lifecycle, `/kb`
-command, status slot, and both toolsets. The command's parsing/dispatch half
-— argument parsing, `/kb tools` verb→state mapping (including the write
-`requires` read cascade), scope toggles, usage wording — lives in
-`kbCommand.ts`; the KB-name/param vocabulary it and the gate share lives in
+command, status slot, and both toolsets. The `/kb` grammar spec lives in
+`kbSpec.ts` (routing, help pages, usage lines, refusals, route paths); the
+completion wiring and supplier map live in `index.ts`, and `settings.ts`
+derives reserved KB names from the spec. `kbCommand.ts` is the pure
+scope/toolset result core — `/kb tools` verb→state mapping (including the
+write `requires` read cascade) and scope toggles — over the routed path and
+pre-split tokens; the KB-name/param vocabulary it and the gate share lives in
 `kbScope.ts`; the state lines and `toggleBatch` actuation live in
-`toolsets.ts`. A `pi-tool-masking` upgrade touches `kbCommand.ts` as well
-as `toolsets.ts`.
+`toolsets.ts`. A `pi-input` upgrade touches `kbSpec.ts`, `index.ts` wiring,
+`settings.ts` reserved-name derivation, and the spec/completion suites; a
+`pi-tool-masking` upgrade touches `kbCommand.ts` as well as `toolsets.ts`.
 `deps` is the injectable test seam
 (`readFile`, `createClient`) — unit tests drive the extension through it
 instead of touching real files; the integration suite registers toolsets
@@ -449,7 +456,9 @@ the live kernel on an upgrade pass.
   `gnubrain.defaultKBs`; any other key degrades the whole session.
 - Build paths with `globalSettingsPath()` / `projectSettingsPath()` from
   `settings.ts`, never by hand-joining.
-- `all`, `tools`, and `kbs` are reserved KB names and cannot be registered.
+- `all`, `on`, `off`, `read`, `write`, `tools`, `status`, and `kbs` are
+  reserved KB names and cannot be registered; the `/kb` words derive from
+  `reservedLiterals(kbSpec)`, `kbs` is the local `kb_read` discovery name.
 
 ## Testing notes
 

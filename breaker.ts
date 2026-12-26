@@ -15,8 +15,8 @@
 // that self-heals on its own (≤15 min). The residual — a fresh session
 // restarts consecutive counting at zero against a kernel that locks at six
 // consecutive — is accepted: the lock self-heals, the cooldown floor plus
-// the served Retry-After bound the retries, and /kb recovery is the explicit
-// reset path.
+// the served Retry-After bound the retries, and /kb status recovery is the
+// explicit reset path.
 
 import {
 	authDodgeTripped,
@@ -74,9 +74,10 @@ export class CircuitBreaker {
 		return this.state.cooldownUntil;
 	}
 
-	/** /kb recovery clears the breaker count only — an active 429 cooldown is
-	 * deliberately untouched and self-heals on expiry (pins no /kb recovery
-	 * for the cooldown; clearing it early would let a retry re-extend the lock). */
+	/** /kb status recovery clears the breaker count only — an active 429
+	 * cooldown is deliberately untouched and self-heals on expiry (pins no
+	 * recovery for the cooldown; clearing it early would let a retry re-extend
+	 * the lock). */
 	reset(): void {
 		this.state = authLockDodge(this.state, { kind: "success" }, 0);
 	}

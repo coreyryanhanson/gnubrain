@@ -37,7 +37,7 @@ const GLYPH_HOLLOW = "○";
  * future lockout source joins (OR it into `lockout`). The cooldown reads
  * fresh here (no clock in the cached validation claim), so a cooldown leg
  * clears itself at the next paint after expiry; the skip-flag leg holds
- * until /kb re-validates. The paint contract this
+ * until /kb status re-validates. The paint contract this
  * rests on: every status-input mutation happens inside a kb tool call (the
  * gate's cached-probe writes, a 429 arming the cooldown, breaker
  * trip/recovery) or on an already-painting path (session start, /kb,

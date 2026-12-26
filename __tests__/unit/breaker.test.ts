@@ -8,7 +8,7 @@ const NOW = 1_000_000;
 // cooldown floor and monotonic extension, reset-on-success) lives beside
 // authLockSeconds in siyuan-kernel-primitives and is falsified there. These cases
 // pin only the holder's wiring — auth-failure counting, rate-limit
-// accounting, the wording state, and the /kb recovery rule.
+// accounting, the wording state, and the /kb status recovery rule.
 
 describe("CircuitBreaker — session holder over authLockDodge", () => {
 	it("feeds auth failures to the reducer and trips on the barrel's threshold", () => {
@@ -40,7 +40,7 @@ describe("CircuitBreaker — session holder over authLockDodge", () => {
 		expect(breaker.lastRetryAfterSeconds).toBe(90);
 	});
 
-	it("/kb recovery resets the count but never an active 429 cooldown", () => {
+	it("/kb status recovery resets the count but never an active 429 cooldown", () => {
 		const breaker = new CircuitBreaker();
 		breaker.recordAuthFailure();
 		breaker.recordRateLimitFromVerdict(300, NOW);
@@ -53,7 +53,7 @@ describe("CircuitBreaker — session holder over authLockDodge", () => {
 		expect(breaker.tripped).toBe(false);
 		breaker.recordAuthFailure();
 		expect(breaker.tripped).toBe(true);
-		// The cooldown self-heals on expiry alone — no /kb recovery for it.
+		// The cooldown self-heals on expiry alone — no /kb status recovery for it.
 		expect(breaker.inCooldown(NOW)).toBe(true);
 		expect(breaker.inCooldown(NOW + 300_000)).toBe(false);
 	});

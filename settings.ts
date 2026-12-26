@@ -1,5 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { reservedLiterals } from "pi-input/command";
+import { kbSpec } from "./kbSpec.js";
 
 // Offline shape validation of the `gnubrain` settings entry —
 // no network, no kernel calls (the probe and notebook listing come later).
@@ -35,11 +37,10 @@ export type ValidationResult =
 	| { ok: true; settings: GnubrainSettings }
 	| { ok: false; errors: string[] };
 
-// reserved KB names — `all` is the set-wide toggle form, `tools` is the
-// toolset dispatcher (/kb tools [read|write|off]), and `kbs` is the kb_read
-// discovery name (kb: "kbs" lists the active set). A KB can never take any
-// of these names.
-const RESERVED_KB_NAMES = new Set(["all", "tools", "kbs"]);
+// reserved KB names — the `/kb` grammar's words derive from the spec, and
+// `kbs` is the kb_read discovery name (kb: "kbs" lists the active set). A KB
+// can never take any of these names.
+const RESERVED_KB_NAMES = new Set([...reservedLiterals(kbSpec), "kbs"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);

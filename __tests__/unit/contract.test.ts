@@ -1,4 +1,4 @@
-// The additive-only contract test (docs/roadmap.md, Stability promise):
+// The additive-only contract test (backlog/roadmap.md, Stability promise):
 // from v1 tool names, parameter names, and response fields do not break —
 // new capability arrives as new optional parameters, new fields, or new
 // tools. The frozen literals below are that contract; adding a param or

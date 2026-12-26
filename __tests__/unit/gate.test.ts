@@ -264,10 +264,12 @@ describe("runKbCall error classification", () => {
 		expect(envelope.message).toContain("HTTP 429");
 		expect(envelope.message).toContain("keyed by client IP");
 		expect(envelope.message).toContain("Retry-After: 120s");
-		// Do-not-change-token / do-not-retry guidance, and the wait-then-/kb rule.
+		// Do-not-change-token / do-not-retry guidance, and the wait-then-/kb status rule.
 		expect(envelope.message).toContain("Do not change the token or settings");
 		expect(envelope.message).toContain("do not retry");
-		expect(envelope.message).toContain("Wait out the lock first, then /kb");
+		expect(envelope.message).toContain(
+			"Wait out the lock first, then /kb status",
+		);
 		// The breaker was not fed by the 429.
 		expect(breaker.tripped).toBe(false);
 		// The next call inside the cooldown is refused locally — the op never runs.

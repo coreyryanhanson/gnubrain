@@ -2,6 +2,47 @@
 
 ## [Unreleased]
 
+### New Features
+
+- **Tab completion and `--help` across `/kb`** — typing the command now offers
+  completions as you type and `--help` renders help at every tier, instead of
+  requiring the whole invocation from memory.
+
+### Breaking Changes
+
+- `/kb` vocabulary is reserved: `on`, `off`, `read`, `write`, and `status` are
+  rejected as KB names at config load, like `all` and `tools`. Rename the KB.
+- `--`-prefixed tokens in `/kb` input are flags, so a KB named `--foo` can no
+  longer be addressed via `/kb`. Rename it.
+
+### Added
+
+- **Command completion.** `/kb` completes its fixed vocabulary, `--help`, and
+  live KB names at the free `<name>` position — dropped KBs are never offered.
+- **`--help` at every tier** — renders the root page, the `tools` family page,
+  or a specific rule's page.
+- `/kb status` prints the active scope, warnings, available-but-off KBs, and
+  toolset state, and re-validates the session — the recovery path after a
+  breaker trip, config fix, or 429 cooldown.
+
+### Changed
+
+- **`/kb` now runs on [`pi-input`](https://github.com/coreyryanhanson/pi-input)
+  0.1.1** (new regular runtime dependency), which owns tokenization, dispatch,
+  completions, and help/refusal wording.
+- Bare `/kb` now shows the root help page and bare `/kb tools` the tools
+  family help; use `/kb status` for the state summary.
+- `/kb` help and refusals render locally with no settings read or kernel call;
+  only `/kb status` and the toggles re-validate. Recovery pointers in warnings
+  and refusals now say `/kb status` instead of `/kb`.
+- `/kb` refusals name the specific mistake — unknown flag, missing or mistyped
+  verb, unknown or extra `tools` word, unknown input — instead of one usage
+  line.
+- Quoted tokens in `/kb` input are unquoted before routing: `/kb "my kb" on`
+  addresses the KB `my kb`.
+- Repeated names in `defaultKBs` or a persisted scope are deduped; a duplicate
+  previously ran the search fan-out twice.
+
 ## [0.1.0] - 2026-10-26
 
 ### Added
@@ -9,7 +50,6 @@
 - **Initial release: SiYuan-backed knowledge-base tools for pi.** Four tools
   against a SiYuan kernel, in two toolsets — `gnubrain.read` and
   `gnubrain.write` (requires read), both on by default:
-
   - `kb_read` — a doc's stored body as round-trip-safe markdown (no
     frontmatter, no title H1) plus its heading→block-ID outline; `kb: "kbs"`
     lists active KBs without touching the kernel.
@@ -27,19 +67,16 @@
     removed blocks. A heading `blockId` moves the whole section in one
     all-or-nothing transaction; a heading-scoped plain delete reports the
     members the kernel orphaned.
-
 - **`/kb` command:** `/kb <name> on|off` (or `all on|off`) for KB scope,
   persisted per session; `/kb tools read|write|off` toggles the toolsets at
   runtime (masked, not refused). `all`, `tools`, and `kbs` are reserved
   names — `kbs` is the discovery form, so the model never guesses KB names.
-
 - **Per-KB write grant:** the first `kb_write` to a KB opens a tri-state dialog
   naming the KB — **Yes** (this interaction), **Always this session**, and any
   other answer (decline, dismissal, timeout, failed dialog) denies with reason
   `write_denied`. `allowUnattendedWrites: true` skips the dialog; headless runs
   default-deny. `writeConfirmTimeout` (default 60 s, `0` = forever) bounds the
   dialog.
-
 - **Startup validation and degradation:** the kernel version must match the
   pinned SiYuan release exactly, `listNotebooks` must succeed, encrypted
   notebooks are rejected in both lock states, unknown KB names are
@@ -48,7 +85,6 @@
   breaker that fails fast with zero kernel calls until `/kb` re-validates; a
   429 never counts toward it and instead cools down for the served
   `Retry-After` (60 s floor), self-healing on expiry.
-
 - **Config and envelopes:** `baseUrl`, `apiToken`, `kbs`, `defaultKBs` (project
   file wins), `allowUnattendedWrites`, `writeConfirmTimeout`. Every tool answer
   is `{status: ok | near_matches | duplicate | error | refused, message, …}`

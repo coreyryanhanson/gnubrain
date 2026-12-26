@@ -9,9 +9,19 @@ import {
 	readMergedToolsetDefaults,
 	type BatchOp,
 } from "pi-tool-masking";
+import {
+	argumentCompletions,
+	describeCommand,
+	dispatch,
+	renderRoute,
+	type CompletionSuppliers,
+	type Handlers,
+} from "pi-input/command";
 import { SiYuanKernelClient } from "siyuan-kernel-primitives";
 import { CircuitBreaker } from "./breaker.js";
 import { dispatchKbCommand } from "./kbCommand.js";
+import { KB_SCOPE_ENTRY_TYPE, latestPersistedScope } from "./kbScope.js";
+import { kbSpec, type KbCommandPath } from "./kbSpec.js";
 import {
 	globalSettingsPath,
 	loadGnubrainSettings,
@@ -19,9 +29,7 @@ import {
 } from "./settings.js";
 import { renderKbStatus, statusInput } from "./status.js";
 import {
-	KB_SCOPE_ENTRY_TYPE,
 	degradedValidation,
-	latestPersistedScope,
 	rateLimitedValidation,
 	resolveValidatedScope,
 	runSessionValidation,
@@ -136,12 +144,11 @@ export default function register(pi: ExtensionAPI, deps: GnubrainDeps = {}) {
 	// canonical on statusInput in status.ts.
 	pi.on("tool_result", repaint);
 
-	/** The full validation pass — shared by session_start and /kb recovery
-	 * (every /kb dispatch re-runs it; corrected credentials and defaultKBs
-	 * edits take effect mid-session). Never throws: a settings read error
-	 * (EACCES, EISDIR, ...) degrades here rather than in the callers, so the
-	 * two stay mirrored by construction — a thrown error can never leave the
-	 * previous verdict live. */
+	/** The full validation pass — shared by session_start and `/kb` run-route
+	 * recovery. Corrected credentials and defaultKBs edits take effect
+	 * mid-session. Never throws: a settings read error (EACCES, EISDIR, ...)
+	 * degrades here rather than in the callers, so the two stay mirrored by
+	 * construction — a thrown error can never leave the previous verdict live. */
 	async function revalidate(ctx: ExtensionContext): Promise<SessionValidation> {
 		try {
 			return await runRevalidate(ctx);
@@ -165,8 +172,8 @@ export default function register(pi: ExtensionAPI, deps: GnubrainDeps = {}) {
 		// still built first (a pure constructor, no I/O): the gate refuses
 		// locally while the lock is armed, and after it expires calls get an
 		// honest "validation skipped" refusal instead of "stale or encrypted"
-		// until /kb re-validates for real. In-process only: restarting pi (or
-		// the kernel) starts fresh by design — do not persist the deadline.
+		// until /kb status re-validates for real. In-process only: restarting
+		// pi (or the kernel) starts fresh by design — do not persist the deadline.
 		const kernel =
 			loaded.global.ok && loaded.global.settings
 				? createClient(
@@ -239,67 +246,96 @@ export default function register(pi: ExtensionAPI, deps: GnubrainDeps = {}) {
 		renderStatus(ctx);
 	});
 
-	// /kb command: every dispatch first re-runs the full
-	// validation pass — success clears degradation + the breaker counter,
-	// failure re-engages all-or-nothing — before the subcommand runs.
-	pi.registerCommand("kb", {
-		description:
-			"Show or toggle active KBs and kb tools (usage: /kb | /kb <name> on|off | /kb all on|off | /kb tools [read|write|off])",
-		handler: async (args, ctx) => {
-			const ui = ctx.ui;
-			// One settings snapshot + the live branch resolve the toolset
-			// intent the state lines display and the toggles compare against
-			// (the masking library's display contract; see toolsets.ts).
-			const intent = toolsetIntent(readMergedToolsetDefaults());
-			const branch = ctx.sessionManager.getBranch();
-			// revalidate degrades rather than throwing, so a failed re-check
-			// re-engages all-or-nothing right here.
-			validation = await revalidate(ctx);
-			// The re-check is the recovery path: its success resets the
-			// breaker counter (see applyValidationVerdict).
-			applyValidationVerdict(validation, true);
-			const state = toolsetState(intent, branch);
-			const result = dispatchKbCommand(
-				args,
-				validation,
-				state.lines,
-				// The /kb tools verbs are intent setters — the no-op detection
-				// reads the same recorded intent the lines above display.
-				state.readsOn,
-				state.writesOn,
+	interface KbCtx {
+		pi: ExtensionAPI;
+		ctx: ExtensionContext;
+	}
+
+	async function runKb(
+		x: KbCtx,
+		path: KbCommandPath,
+		tokens: readonly string[],
+	): Promise<void> {
+		const fresh = await revalidate(x.ctx);
+		validation = fresh;
+		// The re-check is the recovery path: its success resets the breaker
+		// counter (see applyValidationVerdict).
+		applyValidationVerdict(fresh, true);
+		// One settings snapshot + the live branch resolve the toolset
+		// intent the state lines display and the toggles compare against
+		// (the masking library's display contract; see toolsets.ts).
+		const intent = toolsetIntent(readMergedToolsetDefaults());
+		const state = toolsetState(intent, x.ctx.sessionManager.getBranch());
+		const result = dispatchKbCommand({
+			path,
+			tokens,
+			validation: fresh,
+			toolsetLines: state.lines,
+			readsEnabled: state.readsOn,
+			writesEnabled: state.writesOn,
+		});
+		if (result.newScope !== undefined) {
+			// A complete snapshot of the active set; latest entry wins.
+			x.pi.appendEntry(KB_SCOPE_ENTRY_TYPE, { active: result.newScope });
+			fresh.scope = result.newScope;
+		}
+		const toggleOps: BatchOp[] = [];
+		if (result.newReadsEnabled !== undefined) {
+			toggleOps.push({
+				id: READ_TOOLSET_ID,
+				desired: result.newReadsEnabled,
+			});
+		}
+		if (result.newWritesEnabled !== undefined) {
+			toggleOps.push({
+				id: WRITE_TOOLSET_ID,
+				desired: result.newWritesEnabled,
+			});
+		}
+		let message = result.message;
+		let severity = result.severity;
+		if (toggleOps.length > 0) {
+			const patch = applyToolsetToggleBatch(
+				x.pi,
+				x.ctx.sessionManager,
+				toggleOps,
+				intent,
 			);
-			if (result.newScope !== undefined) {
-				// A complete snapshot of the active set; latest entry wins.
-				pi.appendEntry(KB_SCOPE_ENTRY_TYPE, { active: result.newScope });
-				validation.scope = result.newScope;
+			message = patch.message ?? message;
+			severity = patch.severity ?? severity;
+		}
+		renderStatus(x.ctx);
+		x.ctx.ui.notify(message, severity);
+	}
+
+	const handlers: Handlers<typeof kbSpec, KbCtx> = {
+		status: async (x) => runKb(x, "status", []),
+		toggle: async (x, input) => runKb(x, "toggle", input.args),
+		"tools/set": async (x, input) => runKb(x, "tools/set", input.args),
+	};
+
+	const kbSuppliers: CompletionSuppliers<typeof kbSpec> = {
+		toggle: (partial) => {
+			const names = [...(validation?.validKBs.keys() ?? [])];
+			// Code-unit order: deterministic across locales.
+			return names
+				.filter((name) => name.startsWith(partial))
+				.sort((a, b) => Number(a > b) - Number(a < b));
+		},
+	};
+
+	// /kb command: the router classifies the line first. Help/refusal notices
+	// render without touching settings or the kernel; the run handlers re-run
+	// the full validation pass as the recovery path.
+	pi.registerCommand("kb", {
+		description: describeCommand(kbSpec),
+		getArgumentCompletions: argumentCompletions(kbSpec, kbSuppliers),
+		handler: async (args, ctx) => {
+			const route = await dispatch(kbSpec, handlers, { pi, ctx }, args);
+			if (route.kind !== "run") {
+				renderStatus(ctx);
+				ctx.ui.notify(renderRoute(kbSpec, route), route.level);
 			}
-			const toggleOps: BatchOp[] = [];
-			if (result.newReadsEnabled !== undefined) {
-				toggleOps.push({
-					id: READ_TOOLSET_ID,
-					desired: result.newReadsEnabled,
-				});
-			}
-			if (result.newWritesEnabled !== undefined) {
-				toggleOps.push({
-					id: WRITE_TOOLSET_ID,
-					desired: result.newWritesEnabled,
-				});
-			}
-			let message = result.message;
-			let severity = result.severity;
-			if (toggleOps.length > 0) {
-				const patch = applyToolsetToggleBatch(
-					pi,
-					ctx.sessionManager,
-					toggleOps,
-					intent,
-				);
-				message = patch.message ?? message;
-				severity = patch.severity ?? severity;
-			}
-			renderStatus(ctx);
-			ui.notify(message, severity);
 		},
 	});
 
@@ -313,7 +349,7 @@ export default function register(pi: ExtensionAPI, deps: GnubrainDeps = {}) {
 			// Offline re-resolution against the cached valid set: no kernel
 			// probe (the status slot reflects the result).
 			const persisted = latestPersistedScope(ctx.sessionManager.getBranch());
-			// A scratch warning sink: bare /kb renders only the session's own
+			// A scratch warning sink: /kb status renders only the session's own
 			// warnings, and appending per navigation would accumulate here; the
 			// drop decisions are already reflected in the resulting scope (the
 			// slot shows it).

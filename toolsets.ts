@@ -35,7 +35,7 @@ export function toolsetIntent(defaults: ToolsetDefaultsMap): ToolsetIntent {
 }
 
 interface ToolsetState {
-	/** Bare-`/kb` toolset-state lines (tool-masking record): a masked
+	/** `/kb status` toolset-state lines (tool-masking record): a masked
 	 * toolset is printed, never silent. Display reads intent — an inert
 	 * toolset's persisted intent is on even though its members cannot
 	 * actuate. */

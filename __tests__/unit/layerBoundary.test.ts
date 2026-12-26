@@ -80,4 +80,14 @@ describe("layering — primitives entry points only", () => {
 			),
 		).toEqual([]);
 	});
+
+	it("local imports use .js specifiers (allowImportingTsExtensions is for pi-input)", () => {
+		for (const name of SOURCES.filter((f) => f.endsWith(".ts"))) {
+			for (const spec of importSpecifiers(name)) {
+				if (spec.startsWith(".")) {
+					expect(spec, `${name}: ${spec}`).toMatch(/\.js$/);
+				}
+			}
+		}
+	});
 });

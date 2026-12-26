@@ -16,12 +16,20 @@ interface EnvelopeShape {
 
 type Handler = (event: unknown, ctx: unknown) => Promise<void> | void;
 
+interface CommandOptions {
+	description?: string;
+	getArgumentCompletions?: (
+		prefix: string,
+	) =>
+		| Promise<{ value: string; label: string }[] | null>
+		| { value: string; label: string }[]
+		| null;
+	handler: (args: string, ctx: unknown) => Promise<void> | void;
+}
+
 export function createFakePi() {
 	const handlers = new Map<string, Handler[]>();
-	const commands = new Map<
-		string,
-		{ handler: (args: string, ctx: unknown) => Promise<void> | void }
-	>();
+	const commands = new Map<string, CommandOptions>();
 	const entries: { type: string; customType?: string; data?: unknown }[] = [];
 	const tools: { name: string }[] = [];
 	const toolDefs = new Map<string, { name: string; [k: string]: unknown }>();
@@ -66,12 +74,7 @@ export function createFakePi() {
 			list.push(handler);
 			handlers.set(event, list);
 		},
-		registerCommand(
-			name: string,
-			options: {
-				handler: (args: string, ctx: unknown) => Promise<void> | void;
-			},
-		) {
+		registerCommand(name: string, options: CommandOptions) {
 			commands.set(name, options);
 		},
 		registerTool(tool: { name: string; [k: string]: unknown }) {
@@ -107,6 +110,9 @@ export function createFakePi() {
 			Promise.all((handlers.get(event) ?? []).map((h) => h(event, ctx))),
 		runCommand: async (args: string, ctx: unknown) =>
 			await commands.get("kb")?.handler(args, ctx),
+		commandDescription: () => commands.get("kb")?.description,
+		completions: async (prefix: string) =>
+			(await commands.get("kb")?.getArgumentCompletions?.(prefix)) ?? [],
 		runTool: runToolImpl,
 		runToolDetails,
 		entries,

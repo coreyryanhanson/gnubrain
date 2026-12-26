@@ -1,4 +1,6 @@
+import { reservedLiterals } from "pi-input/command";
 import { describe, expect, it } from "vitest";
+import { kbSpec } from "../../kbSpec.js";
 import {
 	loadGnubrainSettings,
 	validateGnubrainSettings,
@@ -134,14 +136,24 @@ describe("validateGnubrainSettings", () => {
 			"KB name 'dev/kb' must not contain whitespace or /",
 			[{ name: "dev/kb", notebook: "a" }],
 		],
-		["KB name 'all' is reserved", [{ name: "all", notebook: "a" }]],
-		["KB name 'tools' is reserved", [{ name: "tools", notebook: "a" }]],
-		["KB name 'kbs' is reserved", [{ name: "kbs", notebook: "a" }]],
 	])("rejects %s", (expected, kbs) => {
 		expect(
 			expectErrors(validateGnubrainSettings(validConfig({ kbs }))),
 		).toContain(expected);
 	});
+
+	it.each([...reservedLiterals(kbSpec), "kbs"])(
+		"rejects reserved KB name %s",
+		(name) => {
+			expect(
+				expectErrors(
+					validateGnubrainSettings(
+						validConfig({ kbs: [{ name, notebook: "a" }] }),
+					),
+				),
+			).toContain(`KB name '${name}' is reserved`);
+		},
+	);
 
 	it("accepts the special values: writeConfirmTimeout 0 and allowUnattendedWrites true", () => {
 		const result = validateGnubrainSettings(

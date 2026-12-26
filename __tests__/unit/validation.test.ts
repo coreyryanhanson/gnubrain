@@ -9,7 +9,6 @@ import {
 } from "siyuan-kernel-primitives";
 import { loadGnubrainSettings } from "../../settings.js";
 import {
-	latestPersistedScope,
 	rateLimitedValidation,
 	runSessionValidation,
 	type SessionValidation,
@@ -292,20 +291,19 @@ describe("scope resolution", () => {
 		// Dropping names can only shrink scope — no silent expansion.
 		expect(result.scope).toEqual([]);
 	});
-});
-
-describe("latestPersistedScope", () => {
-	it("returns the latest kb-scope entry's active set", () => {
-		const entries = [
-			{ type: "custom", customType: "kb-scope", data: { active: ["a"] } },
-			{ type: "message" },
-			{ type: "custom", customType: "kb-scope", data: { active: ["b", "c"] } },
-		];
-		expect(latestPersistedScope(entries)).toEqual(["b", "c"]);
-	});
-
-	it("returns undefined when no kb-scope entry exists", () => {
-		expect(latestPersistedScope([{ type: "message" }])).toBeUndefined();
+	it("dedupes repeated names in defaultKBs and persisted scope", async () => {
+		const { kernel } = stubKernel();
+		const fromDefaults = await runSessionValidation({
+			loaded: await loaded(globalSettings({ defaultKBs: ["dev", "dev"] })),
+			kernel,
+		});
+		expect(fromDefaults.scope).toEqual(["dev"]);
+		const fromPersisted = await runSessionValidation({
+			loaded: await loaded(globalSettings()),
+			kernel,
+			persistedScope: ["dev", "dev"],
+		});
+		expect(fromPersisted.scope).toEqual(["dev"]);
 	});
 });
 

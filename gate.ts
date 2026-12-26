@@ -59,7 +59,7 @@ export function shapeRefusal(validation: SessionValidation): Envelope | null {
  * mid-session. The write registrar extends this with its grant state and
  * body-file seam (WriteToolHooks). */
 export interface SessionHooks<K extends object> {
-	/** Live session validation — set by session_start / /kb recovery. */
+	/** Live session validation — set by session_start / /kb status recovery. */
 	getValidation(): SessionValidation | undefined;
 	/** Kernel client built from the freshest settings (revalidate). */
 	getKernel(): K | undefined;

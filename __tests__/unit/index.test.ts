@@ -5,7 +5,9 @@ import {
 	PINNED_SIYUAN_VERSION,
 } from "siyuan-kernel-primitives";
 import { TOOLSET_EVENTS, getRegisteredToolsets } from "pi-tool-masking";
+import { describeCommand, renderRoute, route } from "pi-input/command";
 import register, { type GnubrainDeps } from "../../index.js";
+import { kbSpec } from "../../kbSpec.js";
 import {
 	createFakeCtx as fakeCtx,
 	createFakePi as fakePi,
@@ -101,9 +103,9 @@ describe("index wiring", () => {
 			code: "EACCES",
 		});
 		statuses.length = 0;
-		await runCommand("", ctx);
+		await runCommand("status", ctx);
 		// The degraded verdict must replace the previously healthy one — the
-		// slot repaints config and bare /kb names the reason instead of
+		// slot repaints config and /kb status names the reason instead of
 		// printing a scope the tools no longer serve.
 		expect(statuses.at(-1)?.[1]).toBe("● kb: config");
 		expect(notifications.at(-1)?.[0]).toContain(
@@ -212,7 +214,47 @@ describe("index wiring", () => {
 		expect(entries).toEqual([]);
 	});
 
-	it("a /kb dispatch re-runs validation and recovers a degraded session", async () => {
+	it("registerCommand description derives from the /kb spec", () => {
+		const { pi, commandDescription } = fakePi();
+		register(pi, deps());
+		expect(commandDescription()).toBe(describeCommand(kbSpec));
+	});
+
+	it("/kb refusal and help routes notify the spec sentence without revalidating", async () => {
+		const { pi, fire, runCommand } = fakePi();
+		const d = deps();
+		let reads = 0;
+		const baseRead = d.readFile!;
+		d.readFile = async (path) => {
+			reads++;
+			return baseRead(path);
+		};
+		register(pi, d);
+		const { ctx, notifications, statuses } = fakeCtx();
+		await fire("session_start", ctx);
+		const beforeRefusal = d.notebooks();
+		const readsAfterStart = reads;
+		statuses.length = 0;
+		await runCommand("--bogus", ctx);
+		expect(d.notebooks()).toBe(beforeRefusal);
+		expect(reads).toBe(readsAfterStart);
+		const refusal = route(kbSpec, "--bogus");
+		if (refusal.kind !== "error") throw new Error("expected error route");
+		expect(notifications.at(-1)).toEqual([
+			renderRoute(kbSpec, refusal),
+			"error",
+		]);
+		expect(statuses.length).toBeGreaterThan(0);
+		await runCommand("--help", ctx);
+		expect(d.notebooks()).toBe(beforeRefusal);
+		expect(reads).toBe(readsAfterStart);
+		expect(notifications.at(-1)?.[1]).toBe("info");
+		expect(notifications.at(-1)?.[0]).toContain(
+			"Print the active KB scope and kb tool state",
+		);
+	});
+
+	it("a /kb run command re-runs validation and recovers a degraded session", async () => {
 		const { pi, fire, runCommand, entries } = fakePi();
 		let versionError: Error | undefined = new Error("connection refused");
 		const d = deps();
@@ -246,7 +288,8 @@ describe("index wiring", () => {
 		const callsAfterStart = d.notebooks();
 		await runCommand("all on", ctx);
 		expect(d.notebooks()).toBe(callsAfterStart + 1); // exactly one re-check
-		expect(notifications.at(-1)?.[1]).toBe("warning");
+		expect(notifications.at(-1)?.[1]).toBe("error");
+		expect(notifications.at(-1)?.[0]).toContain("notebook listing failed");
 		expect(statuses.at(-1)?.[1]).not.toBe("● kb: dev");
 	});
 
@@ -276,7 +319,7 @@ describe("index wiring", () => {
 		};
 	}
 
-	it("a corrected apiToken takes effect on the next /kb dispatch", async () => {
+	it("a corrected apiToken takes effect on the next /kb run command", async () => {
 		const { pi, fire, runCommand } = fakePi();
 		const { d, clearAuthError } = authFailingDeps();
 		register(pi, d);
@@ -359,7 +402,7 @@ describe("index wiring", () => {
 		}
 	});
 
-	it("the rate-limited session renders the lockout; /kb after expiry re-validates", async () => {
+	it("the rate-limited session renders the lockout; /kb status after expiry re-validates", async () => {
 		vi.useFakeTimers();
 		try {
 			const { pi, fire, runCommand, runToolDetails } = fakePi();
@@ -416,7 +459,7 @@ describe("index wiring", () => {
 			expect(cooled.message).toContain("rate-limit lockout");
 
 			// After the lock expires, calls refuse with the rate-limit skip named
-			// — never "stale or encrypted" — until /kb re-validates for real.
+			// — never "stale or encrypted" — until /kb status re-validates for real.
 			locked = false;
 			await vi.advanceTimersByTimeAsync(61_000);
 			const afterLock = await runToolDetails(
@@ -428,13 +471,13 @@ describe("index wiring", () => {
 			expect(afterLock.message).toContain("validation was skipped");
 			expect(afterLock.message).not.toContain("stale or encrypted");
 			// Past the deadline the cached skip flag keeps the yellow honest:
-			// this lockout clears only on /kb re-validation, never at expiry.
+			// this lockout clears only on /kb status re-validation, never at expiry.
 			expect(statuses.at(-1)?.[1]).toBe("● kb: lockout");
 
-			await runCommand("all on", ctx);
+			await runCommand("status", ctx);
 			expect(versionCalls).toBe(2);
 			expect(d.notebooks()).toBe(2);
-			// /kb re-validated for real: the lockout clears.
+			// /kb status re-validated for real: the lockout clears.
 			expect(statuses.at(-1)?.[1]).toBe("● kb: dev");
 		} finally {
 			vi.useRealTimers();
@@ -670,12 +713,12 @@ describe("read + write toolset wiring", () => {
 		expect(read.status).toBe("ok");
 	});
 
-	it("bare /kb prints both toolset-state lines", async () => {
+	it("/kb status prints both toolset-state lines", async () => {
 		const { pi, fire, runCommand } = fakePi();
 		register(pi, deps());
 		const { ctx, notifications } = fakeCtx();
 		await fire("session_start", ctx);
-		await runCommand("", ctx);
+		await runCommand("status", ctx);
 		const printed = notifications.at(-1)?.[0] ?? "";
 		expect(printed).toContain(
 			"read toolset (kb_query, kb_search, kb_read): on",
@@ -711,7 +754,7 @@ describe("read + write toolset wiring", () => {
 		// Masked ≠ refused: the off-lines read recorded intent (the masking
 		// library's display contract), so a toggled-off toolset prints its
 		// absence too.
-		await runCommand("", ctx);
+		await runCommand("status", ctx);
 		expect(notifications.at(-1)?.[0]).toContain(
 			"read toolset (kb_query, kb_search, kb_read): off (toggle, settings pin, or allowlist governance)",
 		);
