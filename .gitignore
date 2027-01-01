@@ -151,5 +151,4 @@ vite.config.ts.timestamp-*
 # Pi cache
 .pi
 
-/.husky/_
-
+.husky/_

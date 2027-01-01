@@ -183,6 +183,27 @@ describe("index wiring", () => {
 		expect(statuses.at(-1)).toEqual(["kb", undefined]);
 	});
 
+	it("a stale ctx no-ops the repaint, but a status computation error surfaces", async () => {
+		const { pi, fire, emitEvent } = fakePi();
+		register(pi, deps());
+		const stale = fakeCtx().ctx;
+		Object.defineProperty(stale, "ui", {
+			get() {
+				throw new Error("stale extension context");
+			},
+		});
+		await fire("session_start", stale);
+
+		const { ctx } = fakeCtx();
+		await fire("session_start", ctx);
+		vi.spyOn(pi, "getActiveTools").mockImplementation(() => {
+			throw new Error("status computation bug");
+		});
+		await expect(emitEvent(TOOLSET_EVENTS.changed)).rejects.toThrow(
+			"status computation bug",
+		);
+	});
+
 	it("/kb <name> off persists a complete post-toggle snapshot and repaints the slot", async () => {
 		const { pi, fire, runCommand, entries } = fakePi();
 		register(pi, deps());
@@ -255,6 +276,30 @@ describe("index wiring", () => {
 		expect(notifications.at(-1)?.[0]).toContain(
 			"Print the active KB scope and kb tool state",
 		);
+	});
+
+	it("/kb tools routes toggle without revalidating (no gnubrain settings read or kernel call)", async () => {
+		const { pi, fire, runCommand } = fakePi();
+		const d = deps();
+		let reads = 0;
+		const baseRead = d.readFile!;
+		d.readFile = async (path) => {
+			reads++;
+			return baseRead(path);
+		};
+		register(pi, d);
+		const { ctx, notifications } = fakeCtx();
+		await fire("session_start", ctx);
+		const notebookCallsAfterStart = d.notebooks();
+		const readsAfterStart = reads;
+		await runCommand("tools off", ctx);
+		expect(d.notebooks()).toBe(notebookCallsAfterStart);
+		expect(reads).toBe(readsAfterStart);
+		expect(notifications.at(-1)?.[0]).toContain("all kb toolsets masked");
+		await runCommand("tools write", ctx);
+		expect(d.notebooks()).toBe(notebookCallsAfterStart);
+		expect(reads).toBe(readsAfterStart);
+		expect(notifications.at(-1)?.[0]).toContain("read+write");
 	});
 
 	it("a /kb run command re-runs validation and recovers a degraded session", async () => {

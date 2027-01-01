@@ -273,6 +273,22 @@ function withPartialState(envelope: Envelope, err: unknown): Envelope {
 	};
 }
 
+/** Finalize every post-gate envelope with its resolved-KB echo: single-arity
+ * tools carry the one KB name, array-arity tools the resolved name list —
+ * the same vocabulary their success envelopes use. An envelope's own `kb`
+ * wins; flows never have to thread the field. */
+function withResolvedKb(
+	envelope: Envelope,
+	names: string[],
+	arity: KbArity,
+): Envelope {
+	if (envelope.kb !== undefined) return envelope;
+	return {
+		...envelope,
+		kb: arity === "single" ? (names[0] as string) : names,
+	};
+}
+
 /**
  * Guard + run + classify. Reads never check the probe verdict: the kernel
  * attempt happens and its failure maps to the error envelope, so reads
@@ -280,7 +296,10 @@ function withPartialState(envelope: Envelope, err: unknown): Envelope {
  * runs against a tracked client: kernel contact is observed structurally
  * (any method invocation — the trap lives in kernelContact.ts), so
  * op-internal refusals that make zero kernel calls (shape, missing docId)
- * cannot reset the breaker's consecutive-auth-failure count.
+ * cannot reset the breaker's consecutive-auth-failure count. Every
+ * post-resolution envelope (op results and classified throws alike) is
+ * finalized with the resolved-KB echo; pre-resolution gate refusals carry
+ * none.
  */
 export async function runKbCall<K extends object>(
 	input: {
@@ -298,6 +317,8 @@ export async function runKbCall<K extends object>(
 ): Promise<Envelope> {
 	const gate = guardCall(input);
 	if (!gate.ok) return gate.envelope;
+	const finalize = (envelope: Envelope): Envelope =>
+		withResolvedKb(envelope, gate.names, input.arity);
 
 	let kernelContact = false;
 	const tracked =
@@ -316,11 +337,15 @@ export async function runKbCall<K extends object>(
 			cause !== undefined
 				? classifyKernelError(cause, input.breaker, now)
 				: null;
-		if (classified !== null) return withPartialState(classified, err);
+		if (classified !== null) {
+			return finalize(withPartialState(classified, err));
+		}
 		if (cause?.kind === "transport") {
-			return withPartialState(
-				kernelUnreachable(input.validation.settings?.baseUrl ?? "", "error"),
-				err,
+			return finalize(
+				withPartialState(
+					kernelUnreachable(input.validation.settings?.baseUrl ?? "", "error"),
+					err,
+				),
 			);
 		}
 		// A kernel-cause throw always rode a real call (the kernel answered,
@@ -329,9 +354,11 @@ export async function runKbCall<K extends object>(
 		// count resets like the success path. The transport arm above stays
 		// reset-free: the response never arrived.
 		if (kernelContact) input.breaker.recordSuccess();
-		return withPartialState(
-			errorEnvelope(err instanceof Error ? err.message : String(err)),
-			err,
+		return finalize(
+			withPartialState(
+				errorEnvelope(err instanceof Error ? err.message : String(err)),
+				err,
+			),
 		);
 	}
 	// A call that actually reached the kernel resets the consecutive count —
@@ -356,7 +383,7 @@ export async function runKbCall<K extends object>(
 	// letting a `null` transport result through) must render as an error
 	// envelope, never a TypeError out of execute.
 	if (result === null || typeof result !== "object") {
-		return errorEnvelope("internal: kb op returned no envelope");
+		return finalize(errorEnvelope("internal: kb op returned no envelope"));
 	}
 	// Reads warn and proceed on version drift: the result already
 	// succeeded, so the drift rides the envelope as a payload field. Writes
@@ -370,7 +397,7 @@ export async function runKbCall<K extends object>(
 			PINNED_SIYUAN_VERSION,
 		);
 	}
-	return result;
+	return finalize(result);
 }
 
 /** The probe handle's surface: the two unauthenticated reads the probe

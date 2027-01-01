@@ -25,16 +25,14 @@ import {
 import { finishWrite } from "./writeResult.js";
 import {
 	appendAnchorEcho,
-	insertLandedRefusal,
-	replaceSectionWalkTruncatedMessage,
-} from "./writeVerdicts.js";
-import {
 	appliedButUnverifiedEnvelope,
 	batchedNothingDeletedEnvelope,
 	batchedSurvivorEnvelope,
+	insertLandedRefusal,
+	replaceSectionWalkTruncatedMessage,
 	sameDocRepairFirstLead,
 	UNCONFIRMED_SET_RECONCILE,
-} from "./writeBatchedVerdicts.js";
+} from "./writeVerdicts.js";
 
 /** Replace-section's recovery clause over the shared
  * `sameDocRepairFirstLead`: conditional by-id cleanup plus the
@@ -57,7 +55,7 @@ export async function runReplaceSectionMode(
 	// the flow's only anchor source (no flow-side re-derivation to keep
 	// in step).
 	const tree = await walkBlockTree(kernel, doc.rootId);
-	const resolved = headingInWalk(tree, doc, headingId);
+	const resolved = headingInWalk(tree, doc, headingId, name);
 	if ("status" in resolved) return resolved;
 	// The fresh precondition is the primitive's, over the session lookup
 	// (writeFresh.ts; the judged set derives from the enumeration walk
@@ -153,13 +151,7 @@ export async function runReplaceSectionMode(
 					anchor,
 					newBlockId: verdict.insertedId,
 					invalidRefs: refs.invalidRefs,
-					...deletedBlocksTail(
-						sessionId,
-						verdict.closure.map((b) => ({
-							id: b.blockId,
-							content: b.content,
-						})),
-					),
+					...deletedBlocksTail(sessionId, verdict.closure),
 					...tail,
 				};
 			}
@@ -176,7 +168,8 @@ export async function runReplaceSectionMode(
 				// its post-write walk.
 				const leg = verdict.outcome;
 				const tail = await echoTail(input, doc, leg.postWalk);
-				if (verdict.replacementSurvival === "cascade-consumed") {
+				const survival = verdict.replacementSurvival;
+				if (survival === "cascade-consumed") {
 					// The reading fires only on a complete walk, so the issued
 					// set's split is the certified arm: absentIds are what
 					// the batch verifiably deleted, presentIds the survivors
@@ -198,7 +191,7 @@ export async function runReplaceSectionMode(
 						},
 					);
 				}
-				if (verdict.replacementSurvival === "unconfirmed") {
+				if (survival === "unconfirmed") {
 					return appliedButUnverifiedEnvelope({
 						mode: "replace-section",
 						observation: `the replacement block '${verdict.insertedId}' is absent from the post-delete walk`,
@@ -210,6 +203,7 @@ export async function runReplaceSectionMode(
 						tail,
 					});
 				}
+				survival satisfies undefined;
 				switch (leg.kind) {
 					case "members-survived": {
 						// Presence-derived complement of the survivors,

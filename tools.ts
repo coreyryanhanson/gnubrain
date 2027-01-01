@@ -21,8 +21,8 @@ import { runGatedTool, shapeRefusal, type SessionHooks } from "./gate.js";
 import {
 	EMPTY_SCOPE_MESSAGE,
 	NOT_READY_VALIDATION,
-	RATE_LIMIT_SKIP_MESSAGE,
 	resolveBox,
+	scopeUnavailableMessage,
 } from "./kbScope.js";
 import {
 	hPathByID,
@@ -32,7 +32,12 @@ import {
 	type KernelReadClient,
 } from "siyuan-kernel-primitives";
 import { RESULT_LIMIT } from "./limits.js";
-import { inlineOrSpill, spillPointer, withRowPayload } from "./spill.js";
+import {
+	inlineOrSpill,
+	spillPointer,
+	spillPointerSuffix,
+	withRowPayload,
+} from "./spill.js";
 import {
 	certifySelect,
 	postFilterRows,
@@ -158,10 +163,7 @@ function buildQueryEnvelope(
 	if (limit > 0 && kept.length + dropped >= limit) {
 		// Inline rows already carry the full result — the pointer only earns
 		// its keep when the payload spilled.
-		const pointer =
-			payload.fullResultPath === undefined
-				? ""
-				: `; full result in ${payload.fullResultPath}`;
+		const pointer = spillPointerSuffix(payload.fullResultPath);
 		payload.truncated = `${limit} rows — refine the query${pointer}`;
 	}
 	return payload;
@@ -173,7 +175,7 @@ function buildQueryEnvelope(
 
 const SEARCH_DESCRIPTION = `Full-text search across GNUbrain knowledge bases. Pass kb as an array of KB names; the tool fans out one scoped kernel call per KB and merges results. Every row echoes blockId, docId (the doc root_id kb_query's raw SQL rows carry), hpath, kb (the resolved KB name), and updated. Search is the discovery step: a hit is directly consumable as kb_read { kb, docId }.`;
 
-export function registerSearchTool(
+function registerSearchTool(
 	pi: ExtensionAPI,
 	hooks: SessionHooks<KernelReadClient>,
 ) {
@@ -269,10 +271,7 @@ export async function runSearchFanOut(
 		// Inline rows already carry the full served result and the hidden
 		// rows sit beyond the kernel window — no file can hold them, so the
 		// pointer only earns its keep when the payload spilled.
-		const pointer =
-			payload.fullResultPath === undefined
-				? ""
-				: `; full result in ${payload.fullResultPath}`;
+		const pointer = spillPointerSuffix(payload.fullResultPath);
 		payload.truncated = `${truncatedRows} rows — truncated in ${truncatedKBs} of ${names.length} KBs${pointer}`;
 	}
 	return payload;
@@ -289,18 +288,20 @@ const READ_DESCRIPTION = `Fetch a GNUbrain doc: its stored body as markdown plus
  * the active KB set without touching the kernel. The echoed `kb: "kbs"` is a
  * reserved marker, not a real KB — a deliberate exception to the
  * success-echo contract; the payload rides in `names`. The marker is
- * identical in every form (populated, empty, or rate-limit-skipped scope) so
- * a consumer branching on it never sees a shape it didn't expect.
+ * identical in every form (populated, empty, rate-limit-skipped, or
+ * listing-failed scope) so a consumer branching on it never sees a shape it
+ * didn't expect.
  */
 function kbsDiscoveryEnvelope(validation: SessionValidation): Envelope {
-	// A validation skipped under an armed 429 cooldown also has an empty
-	// scope, but "no KBs in scope" would misstate it — the set is unknown,
-	// not empty — so the skip names itself (the gate's sentence, nameless).
-	if (validation.skippedDueToRateLimit === true) {
+	// A skipped or listing-failed validation has an empty scope; "no KBs in
+	// scope" would misstate it — the set is unknown, not empty — so the
+	// shared cause names itself instead.
+	const unavailable = scopeUnavailableMessage(validation);
+	if (unavailable !== undefined) {
 		return {
 			status: "ok",
 			kb: "kbs",
-			message: RATE_LIMIT_SKIP_MESSAGE,
+			message: unavailable,
 			names: [],
 		};
 	}
@@ -462,9 +463,11 @@ export async function runRead(
 
 const READ_TOOLSET_PERSIST_KEY = "toolset-state:gnubrain.read";
 
-/** Exported for display surfaces: per the masking library's contract,
- * display reads intent (`effectiveEnabled` over this spec), observation
- * (`isEnabled`) stays for declaration-sensitive sites only. */
+/** Exported for intent-reading surfaces (`/kb status` state lines and
+ * toggle comparisons in toolsets.ts): per the masking library's contract,
+ * display state reads intent (`effectiveEnabled` over this spec). The
+ * status-bar glyph intentionally reads observation (`isEnabled`) to
+ * reflect the actually active tools. */
 export const READ_TOOLSET_SPEC: ToolsetSpec = {
 	id: READ_TOOLSET_ID,
 	label: "GNUbrain KB reads",

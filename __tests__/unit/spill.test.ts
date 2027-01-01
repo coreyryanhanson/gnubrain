@@ -3,14 +3,9 @@
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { readFileSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-	inlineOrSpill,
-	PREVIEW_CHARS,
-	spillFile,
-	spillFileName,
-} from "../../spill.js";
+import { inlineOrSpill, PREVIEW_CHARS, spillFile } from "../../spill.js";
 
 // ---------------------------------------------------------------------------
 // Spill + budgets
@@ -20,9 +15,7 @@ describe("spill budgets", () => {
 	it("names spill files {tool}-{sha256-16hex} in the per-session dir", () => {
 		const path = spillFile("sess-1", "kb_query", '[{"id":1}]', "jsonl");
 		expect(path.startsWith(join(tmpdir(), "gnubrain", "sess-1"))).toBe(true);
-		expect(spillFileName("kb_query", '[{"id":1}]', "jsonl")).toMatch(
-			/^kb_query-[0-9a-f]{16}\.jsonl$/,
-		);
+		expect(basename(path)).toMatch(/^kb_query-[0-9a-f]{16}\.jsonl$/);
 		// Identical payloads dedupe to the same hash-named file.
 		const again = spillFile("sess-1", "kb_query", '[{"id":1}]', "jsonl");
 		expect(again).toBe(path);

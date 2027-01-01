@@ -72,11 +72,13 @@ export function resolveBox(
 	return box;
 }
 
-/** One rejection vocabulary shared by the tool `kb` param and `/kb`
- * toggles — unknown name vs configured-but-invalid. */
-export function kbNameProblem(
-	name: string,
+/** Scope-unavailable cause shared by the named-KB refusal, the `/kb` scope
+ * toggles, and the `kbs` discovery form — one ordered check so no surface
+ * misreports a skipped or unlisted validation as a bad KB name. `name` adds
+ * the named-KB prefix on the listing-failure arm. */
+export function scopeUnavailableMessage(
 	validation: SessionValidation,
+	name?: string,
 ): string | undefined {
 	// A validation skipped under an armed 429 cooldown has an empty valid set
 	// by design — the KB is neither stale nor encrypted, so naming the skip is
@@ -91,8 +93,21 @@ export function kbNameProblem(
 	// a degraded validation (broken settings file) also carries
 	// lsNotebooksOk false, and its problem is config, not the listing.
 	if (validation.settings !== undefined && validation.lsNotebooksOk === false) {
-		return `KB '${name}' is unavailable — ${NOTEBOOK_LISTING_FAILED_MESSAGE}`;
+		return name === undefined
+			? NOTEBOOK_LISTING_FAILED_MESSAGE
+			: `KB '${name}' is unavailable — ${NOTEBOOK_LISTING_FAILED_MESSAGE}`;
 	}
+	return undefined;
+}
+
+/** One rejection vocabulary shared by the tool `kb` param and `/kb`
+ * toggles — unknown name vs configured-but-invalid. */
+export function kbNameProblem(
+	name: string,
+	validation: SessionValidation,
+): string | undefined {
+	const unavailable = scopeUnavailableMessage(validation, name);
+	if (unavailable !== undefined) return unavailable;
 	if (validation.validKBs.has(name)) return undefined;
 	if (!validation.settings?.kbs.some((entry) => entry.name === name)) {
 		return `unknown KB '${name}'. Active: ${renderScopeList(validation.scope)}`;
@@ -123,9 +138,12 @@ export function resolveKbParam(
 		}
 		const names = kb as string[];
 		if (names.length === 0) {
-			// Refused locally, no kernel call: an empty resolved set must mean
-			// "nothing is in scope", never "search everything".
-			return { ok: false, message: EMPTY_SCOPE_MESSAGE };
+			// Refused locally, no kernel call: an empty array must name at
+			// least one KB, never "search everything".
+			return {
+				ok: false,
+				message: "'kb' must contain at least one KB name",
+			};
 		}
 	} else if (typeof kb !== "string") {
 		// Single-arity tools declare `kb: Type.String()`; pi validates tool

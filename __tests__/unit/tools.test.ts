@@ -5,7 +5,11 @@ import { contentHash, type KernelReadClient } from "siyuan-kernel-primitives";
 import { CircuitBreaker } from "../../breaker.js";
 import { ContentBaselines } from "../../baselines.js";
 import { servedHash } from "./writeHarness.js";
-import { EMPTY_SCOPE_MESSAGE, RATE_LIMIT_SKIP_MESSAGE } from "../../kbScope.js";
+import {
+	EMPTY_SCOPE_MESSAGE,
+	NOTEBOOK_LISTING_FAILED_MESSAGE,
+	RATE_LIMIT_SKIP_MESSAGE,
+} from "../../kbScope.js";
 import { READ_TOOLSET_ID } from "../../toolsetIds.js";
 import { RESULT_LIMIT } from "../../limits.js";
 import { QUERYABLE_TABLES, tableListPhrase } from "../../sqlScope.js";
@@ -825,6 +829,27 @@ describe('kbs discovery (kb_read kb: "kbs")', () => {
 		expect(envelope.status).toBe("ok");
 		expect(envelope.kb).toBe("kbs");
 		expect(envelope.message).toBe(RATE_LIMIT_SKIP_MESSAGE);
+		expect(envelope.names).toEqual([]);
+		expect(kernelCalls).toHaveLength(0);
+	});
+
+	it("a failed notebook listing names the listing failure, not an empty scope", async () => {
+		const v = validation();
+		v.scope = [];
+		v.lsNotebooksOk = false;
+		const { tool: read, kernelCalls } = registeredReadTool({ validation: v });
+		const envelope = parse(
+			await read.execute!(
+				"id",
+				{ kb: "kbs" },
+				undefined,
+				undefined,
+				ctx2("sess"),
+			),
+		);
+		expect(envelope.status).toBe("ok");
+		expect(envelope.kb).toBe("kbs");
+		expect(envelope.message).toBe(NOTEBOOK_LISTING_FAILED_MESSAGE);
 		expect(envelope.names).toEqual([]);
 		expect(kernelCalls).toHaveLength(0);
 	});

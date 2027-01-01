@@ -453,7 +453,7 @@ describe.skipIf(!INTEGRATION || TOKEN === "")("live write placement", () => {
 				title: "refusal walk",
 			};
 			for (const h of walk.filter((b) => isHeadingBlock(b))) {
-				expect(headingInWalk(refusalTree, doc, h.id)).toBe(h);
+				expect(headingInWalk(refusalTree, doc, h.id, "live")).toBe(h);
 			}
 		},
 		LIVE_TIMEOUT,

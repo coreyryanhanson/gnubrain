@@ -21,6 +21,7 @@ import type {
 	MutationFailure,
 } from "siyuan-kernel-primitives/write";
 import {
+	BATCHED_ROUTE_REFUSAL_NOTE,
 	blockInDocRefusalKind,
 	driftRefusal,
 	transportUnverifiedMessage,
@@ -34,7 +35,6 @@ import {
 	type WriteFlowBase,
 } from "./writeTarget.js";
 import { finishWrite } from "./writeResult.js";
-import { BATCHED_ROUTE_REFUSAL_NOTE } from "./writeBatchedVerdicts.js";
 import { errorTail } from "./writeEcho.js";
 
 /** The shared failure ladder for the verified mutation flows — the four
@@ -198,7 +198,7 @@ function batchedMutationFailure(
  * the merged state, and the error stays raw (unknown in, unknown out).
  * replace-section keeps its own ladder: its delete leg carries the
  * replacement's identity beside the judged set. */
-export function batchedUnverifiedEnvelope(
+export async function batchedUnverifiedEnvelope(
 	failure: BatchedUnverified,
 	input: WriteFlowBase,
 	doc: DocTarget,
@@ -210,11 +210,14 @@ export function batchedUnverifiedEnvelope(
 	) {
 		return batchedMutationFailure(failure, input, doc, extra);
 	}
-	return finishWrite(input.name, extra, async () =>
-		rethrowClassified(failure.error, {
-			unconfirmedBlockIds: failure.judgedBlockIds,
-		}),
-	);
+	if (failure.kind === "walk-failed") {
+		return finishWrite(input.name, extra, async () =>
+			rethrowClassified(failure.error, {
+				unconfirmedBlockIds: failure.judgedBlockIds,
+			}),
+		);
+	}
+	return unreachable(failure, "unhandled batched unverified failure");
 }
 
 /** The batched routes' shared refusal ladder — the four pre-mutation arms

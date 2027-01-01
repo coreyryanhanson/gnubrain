@@ -25,15 +25,13 @@ import { destOutlinePayload, echoTail } from "./writeEcho.js";
 import { batchedUnverifiedEnvelope } from "./writeLadder.js";
 import {
 	appendAnchorEcho,
+	appliedButUnverifiedEnvelope,
 	foreignWalkMessage,
 	moveAnchorEcho,
 	moveWalkTruncatedMessage,
-} from "./writeVerdicts.js";
-import {
-	appliedButUnverifiedEnvelope,
 	repairFirstCaveat,
 	SILENT_BATCH_CAUSE_CLAUSE,
-} from "./writeBatchedVerdicts.js";
+} from "./writeVerdicts.js";
 import {
 	staleHeadingMessage,
 	type DocTarget,

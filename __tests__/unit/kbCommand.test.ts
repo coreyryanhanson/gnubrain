@@ -14,8 +14,6 @@ const status = (v: Validation = validation()) =>
 		tokens: [],
 		validation: v,
 		toolsetLines: [],
-		readsEnabled: true,
-		writesEnabled: false,
 	});
 
 const toggle = (
@@ -27,8 +25,6 @@ const toggle = (
 		tokens,
 		validation: v,
 		toolsetLines: [],
-		readsEnabled: true,
-		writesEnabled: false,
 	});
 
 const toolsSet = (
@@ -39,8 +35,6 @@ const toolsSet = (
 	dispatchKbCommand({
 		path: "tools/set",
 		tokens: [verb],
-		validation: validation(),
-		toolsetLines: [],
 		readsEnabled,
 		writesEnabled,
 	});
@@ -154,16 +148,10 @@ describe("dispatchKbCommand", () => {
 		}
 	});
 
-	it("toolset verbs still work on a degraded session", () => {
-		const v = validation({ shapeErrors: ["kbs must be an array"] });
-		v.settings = undefined;
-		v.validKBs = new Map();
-		v.scope = [];
+	it("toolset verbs need no validation snapshot", () => {
 		const result = dispatchKbCommand({
 			path: "tools/set",
 			tokens: ["off"],
-			validation: v,
-			toolsetLines: [],
 			readsEnabled: true,
 			writesEnabled: true,
 		});
@@ -246,16 +234,26 @@ describe("dispatchKbCommand", () => {
 		["toggle", ["recipes"]],
 		["toggle", ["recipes", "bogus"]],
 		["toggle", ["recipes", "on", "extra"]],
-		["tools/set", []],
-		["tools/set", ["bogus"]],
-		["tools/set", ["read", "extra"]],
-	] as const)("throws on malformed direct call: %s %j", (path, tokens) => {
+	] as const)("throws on malformed scope call: %s %j", (path, tokens) => {
 		expect(() =>
 			dispatchKbCommand({
 				path,
 				tokens,
 				validation: validation(),
 				toolsetLines: [],
+			}),
+		).toThrow();
+	});
+
+	it.each([
+		{ tokens: [] },
+		{ tokens: ["bogus"] },
+		{ tokens: ["read", "extra"] },
+	])("throws on malformed tools/set call: $tokens", ({ tokens }) => {
+		expect(() =>
+			dispatchKbCommand({
+				path: "tools/set",
+				tokens,
 				readsEnabled: true,
 				writesEnabled: false,
 			}),

@@ -1,13 +1,7 @@
 // The /kb command spec: the single source of routing, help, usage, refusal
 // wording and completions. Route paths are derived from the rule ids here.
 
-import {
-	defineCommand,
-	defineGroup,
-	fixed,
-	free,
-	type CommandPaths,
-} from "pi-input/command";
+import { defineCommand, defineGroup, fixed, free } from "pi-input/command";
 
 const tools = defineGroup({
 	rules: [
@@ -52,5 +46,3 @@ export const kbSpec = defineCommand({
 		},
 	],
 });
-
-export type KbCommandPath = CommandPaths<typeof kbSpec>;

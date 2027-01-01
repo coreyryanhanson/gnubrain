@@ -28,7 +28,7 @@ function sessionSpillDir(sessionId: string): string {
 
 /** `{tool}-{sha256-16hex}.{jsonl|md}` — hash of the full spilled content, so
  * identical payloads dedupe and names never collide. */
-export function spillFileName(
+function spillFileName(
 	tool: string,
 	content: string,
 	ext: "jsonl" | "md",
@@ -65,6 +65,12 @@ function previewAtNewline(content: string, budget: number): string {
  * preview: the payload bytes stay pure content (the paste-back stream). */
 export function spillPointer(moreChars: number, path: string): string {
 	return `… ${moreChars} more — full result in ${path}`;
+}
+
+/** The truncated-marker suffix naming a spilled payload: empty when the
+ * payload rode inline. */
+export function spillPointerSuffix(path: unknown): string {
+	return typeof path === "string" ? `; full result in ${path}` : "";
 }
 
 /**

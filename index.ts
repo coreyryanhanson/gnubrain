@@ -20,9 +20,9 @@ import {
 import { SiYuanKernelClient } from "siyuan-kernel-primitives";
 import { CircuitBreaker } from "./breaker.js";
 import { type SessionKernelClient } from "./gate.js";
-import { dispatchKbCommand } from "./kbCommand.js";
+import { dispatchKbCommand, type KbCommandResult } from "./kbCommand.js";
 import { KB_SCOPE_ENTRY_TYPE, latestPersistedScope } from "./kbScope.js";
-import { kbSpec, type KbCommandPath } from "./kbSpec.js";
+import { kbSpec } from "./kbSpec.js";
 import {
 	globalSettingsPath,
 	loadGnubrainSettings,
@@ -41,6 +41,7 @@ import {
 	applyToolsetToggleBatch,
 	toolsetIntent,
 	toolsetState,
+	type ToolsetIntent,
 } from "./toolsets.js";
 import { registerReadToolsAndToolset } from "./tools.js";
 import { ContentBaselines } from "./baselines.js";
@@ -124,14 +125,24 @@ export default function register(pi: ExtensionAPI, deps: GnubrainDeps = {}) {
 
 	function renderStatus(ctx: ExtensionContext) {
 		lastRenderCtx = ctx;
+		const input = statusInput(breaker, validation, {
+			reads: readToolset.isEnabled(pi),
+			writes: writeToolset.isEnabled(pi),
+		});
+		let ui: ExtensionContext["ui"];
+		let theme: ExtensionContext["ui"]["theme"];
 		try {
-			const input = statusInput(breaker, validation, {
-				reads: readToolset.isEnabled(pi),
-				writes: writeToolset.isEnabled(pi),
-			});
-			ctx.ui.setStatus(STATUS_KEY, renderKbStatus(input, ctx.ui.theme));
+			ui = ctx.ui;
+			theme = ui.theme;
 		} catch {
-			// Headless / no UI — the slot is best-effort by design.
+			// Stale context or unavailable UI — repaint is best-effort.
+			return;
+		}
+		const text = renderKbStatus(input, theme);
+		try {
+			ui.setStatus(STATUS_KEY, text);
+		} catch {
+			// UI unavailable or paint failed — the slot is best-effort by design.
 		}
 	}
 
@@ -144,15 +155,16 @@ export default function register(pi: ExtensionAPI, deps: GnubrainDeps = {}) {
 	// canonical on statusInput in status.ts.
 	pi.on("tool_result", repaint);
 
-	/** The full validation pass — shared by session_start and `/kb` run-route
-	 * recovery. Corrected credentials and defaultKBs edits take effect
-	 * mid-session. Never throws: a settings read error (EACCES, EISDIR, ...)
+	/** The full validation pass — shared by session_start and the `/kb` scope
+	 * commands' recovery path. Corrected credentials and defaultKBs edits take
+	 * effect mid-session. Never throws: a settings read error (EACCES, EISDIR, ...)
 	 * degrades here rather than in the callers, so the two stay mirrored by
 	 * construction — a thrown error can never leave the previous verdict live. */
 	async function revalidate(ctx: ExtensionContext): Promise<SessionValidation> {
 		try {
 			return await runRevalidate(ctx);
 		} catch (err) {
+			kernelClient = undefined;
 			return degradedValidation([
 				`settings load failed: ${err instanceof Error ? err.message : String(err)}`,
 			]);
@@ -252,9 +264,11 @@ export default function register(pi: ExtensionAPI, deps: GnubrainDeps = {}) {
 		ctx: ExtensionContext;
 	}
 
-	async function runKb(
+	/** Scope commands (`status`, KB toggles) re-run validation as the recovery
+	 * path. */
+	async function runKbScope(
 		x: KbCtx,
-		path: KbCommandPath,
+		path: "status" | "toggle",
 		tokens: readonly string[],
 	): Promise<void> {
 		const fresh = await revalidate(x.ctx);
@@ -272,14 +286,35 @@ export default function register(pi: ExtensionAPI, deps: GnubrainDeps = {}) {
 			tokens,
 			validation: fresh,
 			toolsetLines: state.lines,
-			readsEnabled: state.readsOn,
-			writesEnabled: state.writesOn,
 		});
 		if (result.newScope !== undefined) {
 			// A complete snapshot of the active set; latest entry wins.
 			x.pi.appendEntry(KB_SCOPE_ENTRY_TYPE, { active: result.newScope });
 			fresh.scope = result.newScope;
 		}
+		finishKbCommand(x, result, intent);
+	}
+
+	/** `/kb tools` is local toolset state: no validation pass, kernel call, or
+	 * breaker accounting — it must work while the kernel is unreachable or the
+	 * session is degraded. */
+	function runKbTools(x: KbCtx, tokens: readonly string[]): void {
+		const intent = toolsetIntent(readMergedToolsetDefaults());
+		const state = toolsetState(intent, x.ctx.sessionManager.getBranch());
+		const result = dispatchKbCommand({
+			path: "tools/set",
+			tokens,
+			readsEnabled: state.readsOn,
+			writesEnabled: state.writesOn,
+		});
+		finishKbCommand(x, result, intent);
+	}
+
+	function finishKbCommand(
+		x: KbCtx,
+		result: KbCommandResult,
+		intent: ToolsetIntent,
+	): void {
 		const toggleOps: BatchOp[] = [];
 		if (result.newReadsEnabled !== undefined) {
 			toggleOps.push({
@@ -310,9 +345,9 @@ export default function register(pi: ExtensionAPI, deps: GnubrainDeps = {}) {
 	}
 
 	const handlers: Handlers<typeof kbSpec, KbCtx> = {
-		status: async (x) => runKb(x, "status", []),
-		toggle: async (x, input) => runKb(x, "toggle", input.args),
-		"tools/set": async (x, input) => runKb(x, "tools/set", input.args),
+		status: async (x) => runKbScope(x, "status", []),
+		toggle: async (x, input) => runKbScope(x, "toggle", input.args),
+		"tools/set": async (x, input) => runKbTools(x, input.args),
 	};
 
 	const kbSuppliers: CompletionSuppliers<typeof kbSpec> = {
@@ -326,8 +361,8 @@ export default function register(pi: ExtensionAPI, deps: GnubrainDeps = {}) {
 	};
 
 	// /kb command: the router classifies the line first. Help/refusal notices
-	// render without touching settings or the kernel; the run handlers re-run
-	// the full validation pass as the recovery path.
+	// render without touching settings or the kernel; the scope handlers
+	// re-run validation as the recovery path, and tools/set stays local.
 	pi.registerCommand("kb", {
 		description: describeCommand(kbSpec),
 		getArgumentCompletions: argumentCompletions(kbSpec, kbSuppliers),

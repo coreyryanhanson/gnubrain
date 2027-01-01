@@ -124,6 +124,30 @@ describe("delete", () => {
 		expect(result.outline).toBeDefined();
 	});
 
+	it("the absence-unconfirmed arm: an incomplete post-write walk is an error, not an ok receipt", async () => {
+		const { execute, childrenFor } = setup({
+			config: {
+				blockRows: [{ id: "p1", content: "doomed" }],
+				childrenFor: { "d-doc": [walkBlock("p1", "p", "", "doomed")] },
+				onDelete: () => {
+					// The post-write tree is past the walk depth bound and p1 is gone.
+					childrenFor["d-doc"] = [];
+					nestChain(childrenFor, "d-doc", 33);
+				},
+			},
+		});
+		const result = await execute({
+			kb: "recipes",
+			mode: "delete",
+			docId: "d-doc",
+			blockId: "p1",
+		});
+		expect(result.status).toBe("error");
+		expect(result.message).toContain("delete applied but unverified");
+		expect(result.invalidRefs).toBeDefined();
+		expect(result.deletedBlocks).toBeUndefined();
+	});
+
 	it("a synchronous kernel rejection with a simultaneous echo failure: the kernel's error still surfaces verbatim, not 'unreachable'", async () => {
 		// The outline re-read rides the walk route; arm it to drop at the same
 		// moment the kernel answers the delete with a synchronous error. The

@@ -1,7 +1,8 @@
 import { reservedLiterals } from "pi-input/command";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { kbSpec } from "../../kbSpec.js";
 import {
+	globalSettingsPath,
 	loadGnubrainSettings,
 	validateGnubrainSettings,
 	validateProjectSettings,
@@ -136,6 +137,10 @@ describe("validateGnubrainSettings", () => {
 			"KB name 'dev/kb' must not contain whitespace or /",
 			[{ name: "dev/kb", notebook: "a" }],
 		],
+		[
+			"KB name '--foo' must not start with --",
+			[{ name: "--foo", notebook: "a" }],
+		],
 	])("rejects %s", (expected, kbs) => {
 		expect(
 			expectErrors(validateGnubrainSettings(validConfig({ kbs }))),
@@ -261,6 +266,22 @@ describe("project settings (project-vs-global split)", () => {
 		expect(loaded.global.ok).toBe(false);
 		expect(!loaded.global.ok && loaded.global.errors[0]).toContain("not found");
 		expect(loaded.project.errors).toEqual([]);
+	});
+
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
+
+	it("globalSettingsPath honors PI_CODING_AGENT_DIR", () => {
+		vi.stubEnv("PI_CODING_AGENT_DIR", "/custom/agent");
+		expect(globalSettingsPath()).toBe("/custom/agent/settings.json");
+	});
+
+	it("globalSettingsPath explicit homeDir wins over PI_CODING_AGENT_DIR", () => {
+		vi.stubEnv("PI_CODING_AGENT_DIR", "/custom/agent");
+		expect(globalSettingsPath("/fake/home")).toBe(
+			"/fake/home/.pi/agent/settings.json",
+		);
 	});
 
 	it("unparseable JSON degrades both files with the path named", async () => {

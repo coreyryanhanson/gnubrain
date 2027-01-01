@@ -33,7 +33,7 @@ export async function runAppendMode(
 	// refuses a truncated walk before any kernel call.
 	const tree = await walkBlockTree(kernel, doc.rootId);
 	if (params.headingId !== undefined) {
-		const resolved = headingInWalk(tree, doc, params.headingId);
+		const resolved = headingInWalk(tree, doc, params.headingId, name);
 		if ("status" in resolved) return resolved;
 	}
 	const anchor = deriveAppendAnchor(tree, params.headingId, params.placement);

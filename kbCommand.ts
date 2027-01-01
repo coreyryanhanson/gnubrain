@@ -1,21 +1,19 @@
 // /kb command — scope print, single-name and set-wide toggles, and the
-// /kb tools toolset dispatcher. Pure dispatch: recovery (re-validation) runs
-// before this is called; persistence and the actual toolset enable/disable
-// happen in index.ts around it. Routing, grammar validation and refusal wording
-// belong to the pi-input spec (kbSpec.ts); this module receives the routed
-// path and pre-split tokens.
+// /kb tools toolset dispatcher. Pure dispatch: the scope paths receive a fresh
+// validation snapshot from index.ts; the toolset path reads none. Persistence
+// and the actual toolset enable/disable happen in index.ts around it. Routing,
+// grammar validation and refusal wording belong to the pi-input spec
+// (kbSpec.ts); this module receives the routed path and pre-split tokens.
 
 import { configRefusalEnvelope } from "./envelope.js";
-import type { KbCommandPath } from "./kbSpec.js";
 import {
 	kbNameProblem,
-	NOTEBOOK_LISTING_FAILED_MESSAGE,
-	RATE_LIMIT_SKIP_MESSAGE,
 	renderScopeList,
+	scopeUnavailableMessage,
 } from "./kbScope.js";
 import type { SessionValidation } from "./validation.js";
 
-interface KbCommandResult {
+export interface KbCommandResult {
 	message: string;
 	severity: "info" | "warning" | "error";
 	/** Defined only on an actual scope change — the full post-toggle snapshot. */
@@ -33,27 +31,41 @@ const NO_CHANGE = {
 	newWritesEnabled: undefined,
 } as const;
 
-export function dispatchKbCommand(input: {
-	path: KbCommandPath;
+type KbScopeCommandInput = {
+	path: "status" | "toggle";
 	tokens: readonly string[];
 	validation: SessionValidation;
 	/** `/kb status` appends one toolset-state line per registered toolset
 	 * (tool-masking record — a masked toolset is printed, never silent). */
 	toolsetLines: string[];
+};
+
+type KbToolsCommandInput = {
+	path: "tools/set";
+	tokens: readonly string[];
 	/** Live toolset state — the /kb tools verbs are state setters over it.
 	 * Required: the registered default is both-on, and a defaulted field
 	 * would let a test simulate a state production never has. */
 	readsEnabled: boolean;
 	writesEnabled: boolean;
-}): KbCommandResult {
-	const {
-		path,
-		tokens,
-		validation,
-		toolsetLines,
-		readsEnabled,
-		writesEnabled,
-	} = input;
+};
+
+export function dispatchKbCommand(
+	input: KbScopeCommandInput | KbToolsCommandInput,
+): KbCommandResult {
+	if (input.path === "tools/set") {
+		const [verb] = input.tokens;
+		if (
+			input.tokens.length !== 1 ||
+			(verb !== "read" && verb !== "write" && verb !== "off")
+		) {
+			throw new Error(
+				`malformed /kb tools/set tokens: [${input.tokens.join(", ")}]`,
+			);
+		}
+		return dispatchToolsSet(verb, input.readsEnabled, input.writesEnabled);
+	}
+	const { path, tokens, validation, toolsetLines } = input;
 	switch (path) {
 		case "status": {
 			if (tokens.length !== 0) {
@@ -76,19 +88,8 @@ export function dispatchKbCommand(input: {
 			}
 			return dispatchToggle(name, verb, validation);
 		}
-		case "tools/set": {
-			const [verb] = tokens;
-			if (
-				tokens.length !== 1 ||
-				(verb !== "read" && verb !== "write" && verb !== "off")
-			) {
-				throw new Error(
-					`malformed /kb tools/set tokens: [${tokens.join(", ")}]`,
-				);
-			}
-			return dispatchToolsSet(verb, readsEnabled, writesEnabled);
-		}
 	}
+	path satisfies never;
 }
 
 /** A session whose validation could not produce a trustworthy valid set names
@@ -100,13 +101,7 @@ function degradedScopeProblem(
 	if (validation.shapeErrors.length > 0) {
 		return configRefusalEnvelope(validation.shapeErrors).message;
 	}
-	if (validation.skippedDueToRateLimit === true) {
-		return RATE_LIMIT_SKIP_MESSAGE;
-	}
-	if (validation.settings !== undefined && validation.lsNotebooksOk === false) {
-		return NOTEBOOK_LISTING_FAILED_MESSAGE;
-	}
-	return undefined;
+	return scopeUnavailableMessage(validation);
 }
 
 function dispatchToggle(

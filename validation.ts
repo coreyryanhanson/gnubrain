@@ -108,14 +108,18 @@ export function resolveValidatedScope(
 	return scope;
 }
 
-/** Degraded all-or-nothing result: the config is unusable → no probe ran,
- * nothing valid, every tool call refused with the problems named. Shared by
- * runSessionValidation's fail-closed branches and a revalidate() that threw. */
-export function degradedValidation(errors: string[]): SessionValidation {
+/** Shared defaults for every SessionValidation result — the callers supply
+ * the parsed settings, shape errors, and probe verdict, then override the
+ * fields their arm fills in. */
+function baseValidation(input: {
+	settings: GnubrainSettings | undefined;
+	shapeErrors: string[];
+	probe: ProbeVerdict;
+}): SessionValidation {
 	return {
-		settings: undefined,
-		shapeErrors: errors,
-		probe: { verdict: "never-probed" },
+		settings: input.settings,
+		shapeErrors: input.shapeErrors,
+		probe: input.probe,
 		validKBs: new Map(),
 		scope: [],
 		defaultKBs: [],
@@ -123,6 +127,17 @@ export function degradedValidation(errors: string[]): SessionValidation {
 		authFailed: false,
 		lsNotebooksOk: false,
 	};
+}
+
+/** Degraded all-or-nothing result: the config is unusable → no probe ran,
+ * nothing valid, every tool call refused with the problems named. Shared by
+ * runSessionValidation's fail-closed branches and a revalidate() that threw. */
+export function degradedValidation(errors: string[]): SessionValidation {
+	return baseValidation({
+		settings: undefined,
+		shapeErrors: errors,
+		probe: { verdict: "never-probed" },
+	});
 }
 
 /** Rate-limited session: settings parsed, but the kernel is inside a 429 lock
@@ -140,20 +155,18 @@ export function rateLimitedValidation(input: {
 	if (shapeErrors.length > 0 || settings === undefined)
 		return degradedValidation(shapeErrors);
 	return {
-		settings,
-		shapeErrors: [],
-		// No probe ran; the lockout surfaces via `skippedDueToRateLimit` —
-		// a consumer distinguishing a shape failure from this skip reads
-		// that flag, not the verdict.
-		probe: { verdict: "never-probed" },
-		validKBs: new Map(),
-		scope: [],
+		...baseValidation({
+			settings,
+			shapeErrors: [],
+			// No probe ran; the lockout surfaces via `skippedDueToRateLimit` —
+			// a consumer distinguishing a shape failure from this skip reads
+			// that flag, not the verdict.
+			probe: { verdict: "never-probed" },
+		}),
 		defaultKBs: configuredDefaultKBs(project, settings),
 		warnings: [
 			"kernel is rate-limited (429 cooldown) — validation skipped so the lock is not extended; run /kb status after the cooldown expires to re-validate",
 		],
-		authFailed: false,
-		lsNotebooksOk: false,
 		skippedDueToRateLimit: true,
 	};
 }
@@ -232,15 +245,10 @@ export async function runSessionValidation(input: {
 		// `rateLimitedValidation` would overwrite it as `never-probed`.
 		const cause = causeOf(err);
 		const result: SessionValidation = {
-			settings,
-			shapeErrors,
-			probe,
-			validKBs: new Map(),
-			scope: [],
+			...baseValidation({ settings, shapeErrors, probe }),
 			defaultKBs: configuredDefault,
 			warnings,
 			authFailed: cause?.kind === "auth",
-			lsNotebooksOk: false,
 		};
 		if (cause?.kind === "rate-limit") {
 			warnings.push(
@@ -265,14 +273,11 @@ export async function runSessionValidation(input: {
 	);
 
 	return {
-		settings,
-		shapeErrors,
-		probe,
+		...baseValidation({ settings, shapeErrors, probe }),
 		validKBs,
 		scope,
 		defaultKBs: configuredDefault,
 		warnings,
-		authFailed: false,
 		lsNotebooksOk: true,
 	};
 }

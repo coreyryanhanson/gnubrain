@@ -25,7 +25,7 @@ import { WRITE_TOOLSET_SPEC } from "./write.js";
  * cannot change mid-command, so one snapshot serves the pre-toggle state
  * lines and the post-toggle landed check; the branch is re-read after the
  * batch. */
-type ToolsetIntent = (
+export type ToolsetIntent = (
 	spec: ToolsetSpec,
 	branch: readonly SessionEntry[],
 ) => boolean;

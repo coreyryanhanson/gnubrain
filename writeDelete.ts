@@ -113,7 +113,13 @@ export async function runDeleteMode(
 						: ""),
 				kb: name,
 				invalidRefs: refs.invalidRefs,
-				...deletedBlocksTail(input.sessionId, outcome.preWalk.blocks),
+				...deletedBlocksTail(
+					input.sessionId,
+					outcome.preWalk.blocks.map((b) => ({
+						blockId: b.id,
+						content: b.content,
+					})),
+				),
 			};
 		});
 	}
@@ -149,56 +155,55 @@ export async function runDeleteMode(
 	const verdict = outcome.verdict;
 	return finishWrite(name, { blockId }, async () => {
 		const tail = await echoTail(input, doc, outcome.postWalk);
-		if (verdict.kind === "still-present") {
-			// A silent no-op behind HTTP success is a failed delete — the
-			// doctrine the section-delete core refuses on (members-survived).
-			return errorEnvelope(
-				`verified-delete failed: the delete of '${blockId}' reported success but the block is still present in the post-write tree — a silent no-op behind HTTP success; do not retry blindly — the current outline follows, delete the block by id only if it is still wanted gone`,
-				{ kb: name, blockId, ...tail },
-			);
-		}
 		// Orphan-ref evidence is only meaningful once something was deleted;
 		// the judged closure is everything the delete removed (target plus
 		// cascade descendants, heading members excluded by the primitive).
 		const deletedIds = outcome.judgedBlocks.map((b) => b.blockId);
-		const refs = await orphanedRefs(kernel, deletedIds);
-		if (verdict.kind === "absence-unconfirmed") {
-			return errorEnvelope(
-				`delete applied but unverified: block '${blockId}' acked deleted, but the verification walk hit the document's depth bound — whether the target is gone could not be confirmed (it may sit past the bound). Do NOT re-run blind; re-fetch the outline (kb_read) and check the block by id first`,
-				{ kb: name, blockId, invalidRefs: refs.invalidRefs, ...tail },
-			);
+		switch (verdict.kind) {
+			case "still-present":
+				// A silent no-op behind HTTP success is a failed delete — the
+				// doctrine the section-delete core refuses on (members-survived).
+				return errorEnvelope(
+					`verified-delete failed: the delete of '${blockId}' reported success but the block is still present in the post-write tree — a silent no-op behind HTTP success; do not retry blindly — the current outline follows, delete the block by id only if it is still wanted gone`,
+					{ kb: name, blockId, ...tail },
+				);
+			case "absence-unconfirmed": {
+				const refs = await orphanedRefs(kernel, deletedIds);
+				return errorEnvelope(
+					`delete applied but unverified: block '${blockId}' acked deleted, but the verification walk hit the document's depth bound — whether the target is gone could not be confirmed (it may sit past the bound). Do NOT re-run blind; re-fetch the outline (kb_read) and check the block by id first`,
+					{ kb: name, blockId, invalidRefs: refs.invalidRefs, ...tail },
+				);
+			}
+			case "gone": {
+				const refs = await orphanedRefs(kernel, deletedIds);
+				// The judged closure rides the verdict — the target's stored
+				// content from the membership read, then the cascade descendants
+				// from the stake walk; the receipt needs no second read.
+				// The heading-delete report: the kernel's delete path is
+				// fold-blind, so a heading-scoped delete removes ONLY the heading and
+				// its section members survive it. The projection runs over the
+				// snapshot the fresh-content guard certified (the primitive's
+				// judgedWalk — complete by the guard's own truncation refusal) and
+				// the delete's own post-walk evidence — zero extra kernel reads. The
+				// report rides the ok arm only, and it may weaken (the degraded
+				// line), never upgrade into a refusal and never silently disappear.
+				const report = wordOrphanReport(
+					orphanedMembersOf(outcome.judgedWalk, blockId, outcome.postWalk),
+				);
+				return {
+					status: "ok",
+					message:
+						`deleted block ${blockId} in '${doc.title}' (KB ${name}) — target absent from the post-write tree; ${refs.clause}` +
+						(report.line === undefined ? "" : `; ${report.line}`),
+					kb: name,
+					blockId,
+					invalidRefs: refs.invalidRefs,
+					...(report.ids !== undefined ? { orphanedMembers: report.ids } : {}),
+					...deletedBlocksTail(input.sessionId, outcome.judgedBlocks),
+					...tail,
+				};
+			}
 		}
-		// The judged closure rides the verdict — the target's stored
-		// content from the membership read, then the cascade descendants
-		// from the stake walk; the receipt needs no second read.
-		// The heading-delete report: the kernel's delete path is
-		// fold-blind, so a heading-scoped delete removes ONLY the heading and
-		// its section members survive it. The projection runs over the
-		// snapshot the fresh-content guard certified (the primitive's
-		// judgedWalk — complete by the guard's own truncation refusal) and
-		// the delete's own post-walk evidence — zero extra kernel reads. The
-		// report rides the ok arm only, and it may weaken (the degraded
-		// line), never upgrade into a refusal and never silently disappear.
-		const report = wordOrphanReport(
-			orphanedMembersOf(outcome.judgedWalk, blockId, outcome.postWalk),
-		);
-		return {
-			status: "ok",
-			message:
-				`deleted block ${blockId} in '${doc.title}' (KB ${name}) — target absent from the post-write tree; ${refs.clause}` +
-				(report.line === undefined ? "" : `; ${report.line}`),
-			kb: name,
-			blockId,
-			invalidRefs: refs.invalidRefs,
-			...(report.ids !== undefined ? { orphanedMembers: report.ids } : {}),
-			...deletedBlocksTail(
-				input.sessionId,
-				outcome.judgedBlocks.map((b) => ({
-					id: b.blockId,
-					content: b.content,
-				})),
-			),
-			...tail,
-		};
+		verdict satisfies never;
 	});
 }

@@ -235,7 +235,7 @@ describe("replace-section", () => {
 		);
 		// The truncated-walk clause is part of the shared sentence — the
 		// wording explains the unconfirmedBlockIds payload it publishes
-		// (the shared absence-unconfirmed tail, writeBatchedVerdicts.ts).
+		// (the shared absence-unconfirmed tail, writeVerdicts.ts).
 		expect(result.message).toContain("depth-truncated");
 		expect(result.message).toContain("absence past the bound is unconfirmed");
 		expect(result.survivedIds).toEqual(["p1"]);

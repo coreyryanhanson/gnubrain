@@ -24,8 +24,9 @@ import { writeSchema, type WriteParams } from "./writeSchema.js";
 
 const WRITE_TOOLSET_PERSIST_KEY = "toolset-state:gnubrain.write";
 
-/** Display-intent spec, exported for the same reason as READ_TOOLSET_SPEC
- * (tools.ts) — display surfaces resolve `effectiveEnabled` over it. */
+/** Exported for intent-reading surfaces, same reason as READ_TOOLSET_SPEC
+ * (tools.ts) — `/kb status` resolves `effectiveEnabled` over it; the status
+ * glyph reads observation (`isEnabled`). */
 export const WRITE_TOOLSET_SPEC: ToolsetSpec = {
 	id: WRITE_TOOLSET_ID,
 	label: "GNUbrain KB writes",

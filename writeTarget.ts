@@ -123,7 +123,7 @@ export function anchorRefusal(
 	refusal satisfies never;
 }
 
-/** The heading-target refusal map — wording only. The judgment (membership
+/** The heading-target refusal map — wording plus the KB echo. The judgment (membership
  * + targetability, the primitives' local set — the kernel's
  * `IsContainerType` minus the `tabs` wrapper, which can only hold tab
  * items and so can never parent a heading) is `resolveHeadingTarget`; a
@@ -137,15 +137,16 @@ export function headingInWalk(
 	tree: WalkedTree,
 	doc: DocTarget,
 	headingId: string,
+	kb: string,
 ): WalkedBlock | Envelope {
 	const outcome = resolveHeadingTarget(tree, headingId);
 	switch (outcome.kind) {
 		case "heading":
 			return outcome.heading;
 		case "heading-absent":
-			return refusedEnvelope(staleHeadingMessage(headingId, doc));
+			return refusedEnvelope(staleHeadingMessage(headingId, doc), { kb });
 		case "walk-truncated":
-			return refusedEnvelope(walkTruncatedMessage(doc));
+			return refusedEnvelope(walkTruncatedMessage(doc), { kb });
 		case "untargetable": {
 			const container =
 				outcome.containerType === ""
@@ -153,6 +154,7 @@ export function headingInWalk(
 					: `a '${outcome.containerType}' container`;
 			return refusedEnvelope(
 				`headingId '${headingId}' (${outcome.headingContent}) sits inside ${container}, which cannot parent a heading — not a targetable heading; re-fetch the outline (kb_read) and re-target a heading not marked (not targetable)`,
+				{ kb },
 			);
 		}
 	}

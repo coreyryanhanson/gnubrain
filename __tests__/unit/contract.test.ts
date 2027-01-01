@@ -58,7 +58,7 @@ const CONTRACT_ENVELOPES: Record<string, string[]> = {
 		"outline",
 		"status",
 	],
-	"kb_read error": ["message", "status"],
+	"kb_read error": ["kb", "message", "status"],
 	"kb_read refused": ["message", "status"],
 	"kb_search ok": ["count", "kb", "message", "rows", "status"],
 	"kb_query ok": ["boxes", "count", "kb", "message", "rows", "status"],
@@ -71,7 +71,7 @@ const CONTRACT_ENVELOPES: Record<string, string[]> = {
 		"status",
 		"title",
 	],
-	"kb_write refused": ["message", "status"],
+	"kb_write refused": ["kb", "message", "status"],
 	// The fresh-content stale refusal (the edit arm is representative —
 	// every internally-judging flow composes the same builder). The
 	// carried-evidence fields (blockId/currentContent/staleTargets/outline)

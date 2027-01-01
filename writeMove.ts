@@ -223,7 +223,7 @@ export async function runMoveMode(
 	// tool's reads and writes telling one story.
 	const destWalk = await walkBlockTree(kernel, dest.rootId);
 	if (params.toHeadingId !== undefined) {
-		const heading = headingInWalk(destWalk, dest, params.toHeadingId);
+		const heading = headingInWalk(destWalk, dest, params.toHeadingId, name);
 		if ("status" in heading) return heading;
 	}
 	// The widened move's one primitive call: the row-type dispatch lives in

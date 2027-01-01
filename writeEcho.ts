@@ -134,16 +134,15 @@ export async function echoTail(
  * a sibling field, the same contract as `outline`/`fullOutlinePath`. */
 export function deletedBlocksTail(
 	sessionId: string,
-	blocks: { id: string; content: string | null }[],
+	blocks: { blockId: string; content: string | null }[],
 ): Record<string, unknown> {
-	const rows = blocks.map((b) => ({ blockId: b.id, content: b.content }));
 	const { inline, spillPath } = inlineOrSpill(
 		sessionId,
 		"kb_write-deleted-blocks",
-		jsonl(rows),
+		jsonl(blocks),
 		"jsonl",
 	);
-	if (spillPath === undefined) return { deletedBlocks: rows };
+	if (spillPath === undefined) return { deletedBlocks: blocks };
 	return { deletedBlocksPreview: inline, deletedBlocksPath: spillPath };
 }
 

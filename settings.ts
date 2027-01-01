@@ -12,7 +12,12 @@ import { kbSpec } from "./kbSpec.js";
  * test harnesses (in-memory `readFile` mocks, temp-HOME seeding) key off the
  * same builders instead of copying the path strings. */
 export function globalSettingsPath(homeDir?: string): string {
-	return join(homeDir ?? homedir(), ".pi", "agent", "settings.json");
+	if (homeDir !== undefined) {
+		return join(homeDir, ".pi", "agent", "settings.json");
+	}
+	const agentDir =
+		process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
+	return join(agentDir, "settings.json");
 }
 
 export function projectSettingsPath(cwd: string): string {
@@ -63,6 +68,9 @@ function checkName(name: string, errors: string[]): void {
 	}
 	if (/\s/.test(name) || name.includes("/")) {
 		errors.push(`KB name '${name}' must not contain whitespace or /`);
+	}
+	if (name.startsWith("--")) {
+		errors.push(`KB name '${name}' must not start with --`);
 	}
 }
 

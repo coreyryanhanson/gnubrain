@@ -226,10 +226,12 @@ describe("append", () => {
 			{ blocks: walk, rootId: "d-doc", truncated: false, incomplete: false },
 			{ title: "Doc", rootId: "d-doc" },
 			"h2",
+			"recipes",
 		);
 		expect("message" in result && result.message).toContain(
 			"an unnamed container",
 		);
+		expect("kb" in result && result.kb).toBe("recipes");
 	});
 
 	it("walk-set diff: a returned id absent from the post-write tree → error (silent rollback)", async () => {

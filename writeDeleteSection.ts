@@ -16,17 +16,17 @@ import {
 } from "./writeLadder.js";
 import { type DocTarget, type WriteFlowInput } from "./writeTarget.js";
 import { finishWrite } from "./writeResult.js";
-import { deleteSectionWalkTruncatedMessage } from "./writeVerdicts.js";
 import {
 	appliedButUnverifiedEnvelope,
 	batchedNothingDeletedEnvelope,
 	batchedSurvivorEnvelope,
+	deleteSectionWalkTruncatedMessage,
 	sameDocRepairFirstLead,
 	UNCONFIRMED_SET_RECONCILE,
-} from "./writeBatchedVerdicts.js";
+} from "./writeVerdicts.js";
 
 /** Delete-section's per-flow recovery clauses over the shared
- * `sameDocRepairFirstLead` (writeBatchedVerdicts.ts). Persistent survivors
+ * `sameDocRepairFirstLead` (writeVerdicts.ts). Persistent survivors
  * stop and report — a re-issue must not loop. When the heading is not
  * among the survivors, a whole-section re-issue would refuse
  * `heading-absent` (the members are orphaned under the preceding heading),
@@ -104,13 +104,7 @@ export async function runDeleteSectionMode(
 					kb: name,
 					headingId,
 					invalidRefs: refs.invalidRefs,
-					...deletedBlocksTail(
-						sessionId,
-						verdict.judgedBlocks.map((b) => ({
-							id: b.blockId,
-							content: b.content,
-						})),
-					),
+					...deletedBlocksTail(sessionId, verdict.judgedBlocks),
 					...tail,
 				};
 			}

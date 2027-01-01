@@ -51,11 +51,11 @@ describe("kb param contract", () => {
 		);
 	});
 
-	it("rejects an empty array locally (the empty-scope message, no kernel call)", () => {
+	it("rejects an empty array locally with a distinct message (no kernel call)", () => {
 		const result = resolveKbParam([], "array", v);
 		expect(result.ok).toBe(false);
 		expect(!result.ok && result.message).toBe(
-			"no KBs in scope — activate one with /kb <name> on, or set gnubrain.defaultKBs",
+			"'kb' must contain at least one KB name",
 		);
 	});
 

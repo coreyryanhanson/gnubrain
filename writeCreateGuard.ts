@@ -20,7 +20,7 @@ import { spillFile, withRowPayload } from "./spill.js";
 import { rememberServedRows, type ContentBaselines } from "./baselines.js";
 import { serveOutlineFromWalk } from "./outline.js";
 
-export interface CreateGuardInput {
+interface CreateGuardInput {
 	sessionId: string;
 	kernel: WriteKernelClient;
 	name: string;
@@ -64,7 +64,7 @@ export async function duplicateStop(
 	// from the query's truncated flag.
 	const shown = rows.slice(0, GUARD_NEAR_CAP);
 	const detailed: Record<string, unknown>[] = [];
-	const walks: WalkedTree[] = [];
+	let firstTree: WalkedTree | undefined;
 	for (const row of shown) {
 		const docId = row.root_id;
 		// Guard-stop evidence is presentation-only: the write never fires on
@@ -77,7 +77,7 @@ export async function duplicateStop(
 		const tree = await walkBlockTree(kernel, docId, {
 			tolerateVanished: true,
 		});
-		walks.push(tree);
+		firstTree ??= tree;
 		// The stop serves heading content — seed the baselines so a follow-up
 		// edit on a served heading verifies against what the agent saw here
 		// (the anti-laundering invariant: baselines.ts), not against content
@@ -102,7 +102,7 @@ export async function duplicateStop(
 			docId,
 			title: row.content,
 			updated: row.updated,
-			outline: outline.outline,
+			...outline,
 			markdownPath,
 		});
 	}
@@ -120,10 +120,12 @@ export async function duplicateStop(
 	if (rows.length > shown.length) {
 		envelope.truncated = `capped at ${GUARD_NEAR_CAP} candidates — refine the title`;
 	}
-	if (rows.length !== 1) return stagedEnvelope(envelope, input);
+	if (rows.length !== 1 || firstTree === undefined) {
+		return stagedEnvelope(envelope, input);
+	}
 	// Single row: block IDs with content so the agent can go straight to
 	// `edit` by blockId — reuses the outline walk already in hand.
-	const blocks = walks[0]!.blocks.map((b) => ({
+	const blocks = firstTree.blocks.map((b) => ({
 		blockId: b.id,
 		type: b.type,
 		content: b.content,
@@ -132,7 +134,7 @@ export async function duplicateStop(
 	// payload the agent is invited to edit by id. Seeding rides the walk
 	// rows (the snapshot being served), not the payload, whose rows are
 	// keyed blockId for the agent-facing vocabulary.
-	rememberServedRows(input.baselines, walks[0]!.blocks);
+	rememberServedRows(input.baselines, firstTree.blocks);
 	return stagedEnvelope(
 		withRowPayload(envelope, sessionId, "kb_write-blocks", "blockIds", blocks),
 		input,

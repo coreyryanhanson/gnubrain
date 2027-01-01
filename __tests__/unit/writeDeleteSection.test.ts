@@ -203,7 +203,7 @@ describe("delete-section", () => {
 		expect(result.message).toContain("depth-truncated");
 		// The nothing-deleted truncation tail: presence past the bound is
 		// inferred from the batch's rollback, not seen — the shared
-		// presence-unconfirmed reading (writeBatchedVerdicts.ts).
+		// presence-unconfirmed reading (writeVerdicts.ts).
 		expect(result.message).toContain(
 			"deeper blocks' presence is inferred from the batch's rollback",
 		);

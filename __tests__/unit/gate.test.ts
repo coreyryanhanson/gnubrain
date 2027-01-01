@@ -186,6 +186,67 @@ describe("runKbCall version-drift warning", () => {
 	});
 });
 
+describe("runKbCall resolved-KB echo", () => {
+	it("adds kb to single-arity envelopes that omit it", async () => {
+		const envelope = await runKbCall(
+			{
+				validation: validation(),
+				breaker: new CircuitBreaker(),
+				kb: "recipes",
+				arity: "single",
+				now: NOW,
+			},
+			async () => ({ status: "refused", message: "missing docId" }),
+		);
+		expect(envelope.kb).toBe("recipes");
+	});
+
+	it("adds the resolved name list to array-arity envelopes", async () => {
+		const envelope = await runKbCall(
+			{
+				validation: validation({ scope: ["recipes", "projects"] }),
+				breaker: new CircuitBreaker(),
+				kb: ["recipes", "projects"],
+				arity: "array",
+				now: NOW,
+			},
+			async () => ({ status: "refused", message: "bad SQL" }),
+		);
+		expect(envelope.kb).toEqual(["recipes", "projects"]);
+	});
+
+	it("preserves an envelope's own kb field", async () => {
+		const envelope = await runKbCall(
+			{
+				validation: validation(),
+				breaker: new CircuitBreaker(),
+				kb: "recipes",
+				arity: "single",
+				now: NOW,
+			},
+			async () => ({ status: "ok", message: "done", kb: "custom" }),
+		);
+		expect(envelope.kb).toBe("custom");
+	});
+
+	it("echoes kb on classified op errors too", async () => {
+		const envelope = await runKbCall(
+			{
+				validation: validation(),
+				breaker: new CircuitBreaker(),
+				kb: "recipes",
+				arity: "single",
+				now: NOW,
+			},
+			async () => {
+				throw new SiYuanAuthError(401);
+			},
+		);
+		expect(envelope.status).toBe("error");
+		expect(envelope.kb).toBe("recipes");
+	});
+});
+
 describe("runKbCall non-envelope op results", () => {
 	it("renders a null op result as an error envelope instead of throwing", async () => {
 		const envelope = await runKbCall(
