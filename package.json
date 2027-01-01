@@ -61,7 +61,7 @@
 		"husky": "9.1.7",
 		"lint-staged": "17.7.0",
 		"markdownlint-cli2": "0.24.2",
-		"node-repo-tooling": "github:coreyryanhanson/node-repo-tooling#v0.1.1",
+		"node-repo-tooling": "github:coreyryanhanson/node-repo-tooling#v0.1.2",
 		"oxfmt": "0.82.0",
 		"oxlint": "1.97.0",
 		"prettier": "3.10.2",
@@ -74,6 +74,9 @@
 			"oxlint --fix --deny-warnings"
 		],
 		"**/*.json": [
+			"prettier --write"
+		],
+		"**/*.{jsonc,yml,yaml}": [
 			"prettier --write"
 		],
 		"**/*.md": [
