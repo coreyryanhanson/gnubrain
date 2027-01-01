@@ -222,9 +222,9 @@ describe("write-tool doctrine lines", () => {
 		return tool.description ?? "";
 	}
 
-	it("pins mint-by-title / consume-by-ID, echoed targets, tool-derived anchors, replace-first, and the kbs mirror", () => {
+	it("pins ID-addressed create / consume-by-ID, echoed targets, tool-derived anchors, replace-first, and the kbs mirror", () => {
 		const description = registeredDescription();
-		expect(description).toContain("mint by title");
+		expect(description).toContain("create mints the document ID");
 		expect(description).toContain("consume by ID");
 		expect(description).toContain("never invented");
 		expect(description).toContain("always tool-derived");

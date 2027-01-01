@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { AUTH_DODGE_THRESHOLD } from "siyuan-kernel-primitives";
+import {
+	AUTH_DODGE_THRESHOLD,
+	authLockSeconds,
+} from "siyuan-kernel-primitives";
 import { CircuitBreaker } from "../../breaker.js";
 
 const NOW = 1_000_000;
+const LOCK_FLOOR_MS = authLockSeconds(7) * 1000;
 
 // Seam suite: the dodge schedule itself (trip threshold, 429-vs-count rules,
 // cooldown floor and monotonic extension, reset-on-success) lives beside
@@ -31,13 +35,17 @@ describe("CircuitBreaker — session holder over authLockDodge", () => {
 		expect(breaker.tripped).toBe(false);
 	});
 
-	it("a rate-limit event arms the cooldown and captures the served Retry-After for wording", () => {
+	it("a rate-limit event arms the cooldown at the kernel's post-429 floor and captures the served Retry-After for wording", () => {
 		const breaker = new CircuitBreaker();
-		breaker.recordRateLimitFromVerdict(90, NOW);
+		const servedBelowFloor = authLockSeconds(7) - 30;
+		breaker.recordRateLimitFromVerdict(servedBelowFloor, NOW);
 		expect(breaker.inCooldown(NOW)).toBe(true);
-		expect(breaker.inCooldown(NOW + 90_000)).toBe(false);
-		expect(breaker.cooldownUntil).toBe(NOW + 90_000);
-		expect(breaker.lastRetryAfterSeconds).toBe(90);
+		// A served Retry-After below the floor does not shorten the cooldown:
+		// the floor is the kernel's post-429 auth-lock generation.
+		expect(breaker.inCooldown(NOW + LOCK_FLOOR_MS - 1)).toBe(true);
+		expect(breaker.inCooldown(NOW + LOCK_FLOOR_MS)).toBe(false);
+		expect(breaker.cooldownUntil).toBe(NOW + LOCK_FLOOR_MS);
+		expect(breaker.lastRetryAfterSeconds).toBe(servedBelowFloor);
 	});
 
 	it("/kb status recovery resets the count but never an active 429 cooldown", () => {

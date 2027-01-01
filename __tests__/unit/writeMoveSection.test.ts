@@ -62,6 +62,26 @@ describe("section move (the widened arm)", () => {
 		);
 	});
 
+	it("a complete empty doc-end destination refuses as empty-destination before any batch", async () => {
+		const harness = sectionMoveHarness({
+			childrenFor: { ...sectionMoveTrees(), "d-other": [] },
+		});
+		const result = await harness.execute({
+			kb: "recipes",
+			mode: "move",
+			docId: "d-doc",
+			blockId: "hH",
+			toDocId: "d-other",
+		});
+		expect(result.status).toBe("refused");
+		expect(result.message).toContain("no root-level block");
+		expect(result.message).toContain("complete but empty");
+		expect(result.message).not.toContain("unreadable");
+		expect(harness.calls.filter((c) => c.method === "transact")).toHaveLength(
+			0,
+		);
+	});
+
 	// The widened capability's landing: a heading blockId moves its WHOLE
 	// section in ONE transaction of raw move ops (members in document order
 	// onto the destination section's boundary, then the heading anchored
@@ -459,7 +479,7 @@ describe("section move (the widened arm)", () => {
 	// HTTP success with nothing applied (every move op silently no-ops —
 	// the skip-class rollback shape), and the wording branches on sameDoc —
 	// a fact the flow holds, never a re-read.
-	it("nothing-moved cross-doc: cause-free wording, heal-the-SOURCE-doc-first recovery", async () => {
+	it("nothing-moved cross-doc: cause-free wording, synchronous source-restore recovery", async () => {
 		const harness = sectionMoveHarness({ transactMoveSkips: () => true });
 		const result = await harness.execute({
 			kb: "recipes",
@@ -474,8 +494,19 @@ describe("section move (the widened arm)", () => {
 		expect(result.message).toContain(
 			"rolled back silently behind HTTP success",
 		);
-		expect(result.message).toContain("SOURCE doc 'Docker Networking'");
-		expect(result.message).toContain("heals nothing");
+		expect(result.message).toContain(
+			"restores the SOURCE doc 'Docker Networking' and its blocktree synchronously",
+		);
+		expect(result.message).toContain("SQL converges asynchronously");
+		expect(result.message).toContain("every id resolves immediately");
+		expect(result.message).toContain(
+			"if the restore failed or index repair is marked dirty",
+		);
+		expect(result.message).toContain(
+			"make any committed write to the SOURCE doc first",
+		);
+		expect(result.message).toContain("a clean rollback needs no repair");
+		expect(result.message).not.toContain("heals nothing");
 		expect(result.judgedBlockIds).toEqual(["p1", "hH"]);
 	});
 
@@ -506,6 +537,12 @@ describe("section move (the widened arm)", () => {
 		expect(result.status).toBe("error");
 		expect(result.message).toContain("nothing was moved");
 		expect(result.message).toContain("re-issue this move ONCE");
+		expect(result.message).toContain(
+			"the clean rollback leaves the doc intact and every id resolvable",
+		);
+		expect(result.message).toContain(
+			"make any committed write to this doc first",
+		);
 		expect(result.message).not.toContain("SOURCE doc");
 	});
 
@@ -759,5 +796,8 @@ describe("section move (the widened arm)", () => {
 		});
 		expect(result.status).toBe("error");
 		expect(result.message).toContain("tree not found");
+		// The whole judged set rides unconfirmedBlockIds (members first, heading
+		// last), same as the transport arm.
+		expect(result.unconfirmedBlockIds).toEqual(["p1", "hH"]);
 	});
 });

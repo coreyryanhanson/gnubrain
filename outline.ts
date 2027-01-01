@@ -11,7 +11,7 @@ import {
 	headingRows,
 	renderExtendedOutlineLines,
 	walkBlockTree,
-	type KernelReadClient,
+	type ChildBlocksClient,
 	type WalkedTree,
 } from "siyuan-kernel-primitives";
 
@@ -68,7 +68,7 @@ export function serveOutlineFromWalk(
 /** Outline ride-along: render from a fresh unfiltered walk of the doc
  * root — the read-path entry point opts into tolerateVanished. */
 export async function serveOutline(
-	kernel: KernelReadClient,
+	kernel: ChildBlocksClient,
 	sessionId: string,
 	tool: string,
 	rootId: string,

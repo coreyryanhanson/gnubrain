@@ -41,6 +41,7 @@ import {
 import type { BlockLevelMoveParams } from "./writeSchema.js";
 import { finishWrite } from "./writeResult.js";
 import {
+	docNotInSourceMessage,
 	foreignWalkMessage,
 	landedUnconfirmedClause,
 	moveAnchorEcho,
@@ -118,18 +119,25 @@ function moveDocJudgmentRefusalEnvelope(
 	);
 }
 
-/** The verified doc move's pre-mutation scoping refusal — the blocks index
- * names no row for the moved doc in the claimed KB (the same class the
- * block move refuses as its own not-in-source arm; the doc judgment rides
- * moveDocVerified). Unreachable through a fresh resolveDocTarget — it is
- * the stale-target race, worded as such. */
+/** The verified doc move's pre-mutation scoping refusals — the blocks
+ * index names no row for the moved doc or a defined destination in the
+ * claimed KB (the same class the block move refuses as its own
+ * not-in-source arm; the doc judgment rides moveDocVerified). Unreachable
+ * through a fresh resolveDocTarget — it is the stale-target race, worded
+ * as such. */
 function moveDocScopingRefusalEnvelope(
-	outcome: Extract<MoveDocOutcome, { kind: "not-in-source" }>,
+	outcome: Extract<
+		MoveDocOutcome,
+		{ kind: "not-in-source" | "destination-not-in-source" }
+	>,
 	ctx: { name: string },
 ): Envelope {
-	return refusedEnvelope(
-		`doc '${outcome.docId}' is not a doc of KB '${ctx.name}' — the blocks index names no row for it — ${STALE_TARGET_GUIDANCE}`,
-	);
+	if (outcome.kind === "destination-not-in-source") {
+		return refusedEnvelope(
+			docNotInSourceMessage(outcome.destRootId, ctx.name, "destination doc"),
+		);
+	}
+	return refusedEnvelope(docNotInSourceMessage(outcome.docId, ctx.name));
 }
 
 export async function runMoveMode(
@@ -162,8 +170,11 @@ export async function runMoveMode(
 		// The doc-level record carries no echo tail on any failure leg (the
 		// pinned shape — the doc move runs with no doc target), so the tail
 		// is empty.
-		if (outcome.kind === "not-in-source") {
-			// The blocks index names no row for the moved doc.
+		if (
+			outcome.kind === "not-in-source" ||
+			outcome.kind === "destination-not-in-source"
+		) {
+			// The blocks index names no row for the moved doc or destination.
 			return moveDocScopingRefusalEnvelope(outcome, { name });
 		}
 		if (outcome.kind !== "judged") {

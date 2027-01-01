@@ -98,7 +98,7 @@ describe("markdownFile input", () => {
 				markdownFile: path,
 			});
 			expect(r.status).toBe("ok");
-			const create = calls.find((c) => c.method === "createDocWithMarkdown");
+			const create = calls.find((c) => c.method === "createDocByParent");
 			expect((create?.args as { markdown: string } | undefined)?.markdown).toBe(
 				"v1",
 			);
@@ -192,7 +192,7 @@ describe("grant lifecycle", () => {
 		expect(
 			calls.filter((c) =>
 				[
-					"createDocWithMarkdown",
+					"createDocByParent",
 					"updateBlock",
 					"insertBlock",
 					"appendBlock",
@@ -351,7 +351,7 @@ describe("headless default-deny", () => {
 		const r = await execute({ ...base });
 		expect(r.status).toBe("ok");
 		expect(grantCalls).toHaveLength(0);
-		expect(calls.some((c) => c.method === "createDocWithMarkdown")).toBe(true);
+		expect(calls.some((c) => c.method === "createDocByParent")).toBe(true);
 	});
 
 	it("allowUnattendedWrites: true skips the dialog in an interactive session too", async () => {
@@ -362,7 +362,7 @@ describe("headless default-deny", () => {
 		const r = await execute({ ...base });
 		expect(r.status).toBe("ok");
 		expect(grantCalls).toHaveLength(0);
-		expect(calls.some((c) => c.method === "createDocWithMarkdown")).toBe(true);
+		expect(calls.some((c) => c.method === "createDocByParent")).toBe(true);
 	});
 });
 

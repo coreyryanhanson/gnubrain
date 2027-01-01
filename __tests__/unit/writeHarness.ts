@@ -1,6 +1,6 @@
 // Shared harness for the kb_write test files: a SessionValidation with
 // defaults, a SQL-routed kernel stub covering the create flow (guard legs,
-// parent lookup, verified-create read) AND the mode flow (ownership, echo,
+// ID-addressed create, root-echo read) AND the mode flow (ownership, echo,
 // block-in-doc, refs, baselines), a fake-pi setup() bound to the registered
 // kb_write tool, and the base create params. Consumed by
 // writeConfirm/writeGuard/writeCreate tests and the per-mode suites
@@ -28,16 +28,16 @@ import {
 	type GrantSelectOptions,
 } from "../../writeConfirm.js";
 import { registerWriteToolAndToolset } from "../../write.js";
+import { type SessionKernelClient } from "../../gate.js";
 import { type WriteToolHooks } from "../../writePrepare.js";
 import { validation } from "./fixtures.js";
 
 export { validation };
 
 export interface StubConfig {
-	// Create-flow routes (guard legs, parent lookup, verified-create read).
+	// Create-flow routes (guard legs, ID-addressed create, root-echo read).
 	exactRows?: Record<string, unknown>[];
 	nearRows?: Record<string, unknown>[];
-	parentRows?: Record<string, unknown>[];
 	createdRows?: Record<string, unknown>[];
 	// Mode-flow routes (ownership, echo, block-in-doc, refs, baselines).
 	blockRows?: Record<string, unknown>[];
@@ -122,11 +122,12 @@ export interface StubConfig {
 	cascadeDelete?: boolean;
 }
 
-/** Kernel stub with a SQL router over every write-flow route. Verified rows
- * default to a well-formed minted row unless the test pins the read (empty
- * array = missing row → fail-loud). The returned `childrenFor` map is live.
- * Unseeded ids read `fallbackChildren` (default [] — childless; create
- * tests seed it deliberately). */
+/** Kernel stub with a SQL router over every write-flow route. `ownership`
+ * and root-echo reads resolve from `docRoots` (the minted-doc table; an
+ * absent id returns []), with `createdRows` overriding the root-echo route
+ * when set. The returned `childrenFor` map is live; unseeded ids read
+ * `fallbackChildren` (default [] — childless; create tests seed it
+ * deliberately). */
 function writeKernelStub(config: StubConfig = {}) {
 	const calls: { method: string; args: unknown }[] = [];
 	const tx = [{ doOperations: [{ id: "b-new" }] }];
@@ -264,7 +265,7 @@ function writeKernelStub(config: StubConfig = {}) {
 			rows.unshift(row);
 		}
 	};
-	const client: WriteKernelClient = {
+	const client: SessionKernelClient = {
 		baseUrl: "http://127.0.0.1:6806",
 		getVersion: async () => {
 			calls.push({ method: "getVersion", args: undefined });
@@ -296,6 +297,9 @@ function writeKernelStub(config: StubConfig = {}) {
 					...r,
 				}));
 			}
+			if (kind === "root-echo" && config.createdRows !== undefined) {
+				return config.createdRows;
+			}
 			if (kind === "ownership" || kind === "root-echo") {
 				const docId = stmtDocId(stmt);
 				const root = docId === undefined ? undefined : docRoots[docId];
@@ -313,27 +317,6 @@ function writeKernelStub(config: StubConfig = {}) {
 					? (config.nearRows ?? [])
 					: (config.exactRows ?? []);
 			}
-			if (kind === "parent-lookup") {
-				return config.parentRows ?? [];
-			}
-			if (kind === "verified-root") {
-				if (config.createdRows !== undefined) return config.createdRows;
-				// The unpinned default derives from the live docRoots table —
-				// the by-ID read sees the minted doc, whatever title it minted
-				// under. No row for the id = missing row (fail-loud).
-				const docId = stmtDocId(stmt);
-				const root = docId === undefined ? undefined : docRoots[docId];
-				if (docId === undefined || root === undefined) return [];
-				return [
-					{
-						id: docId,
-						root_id: docId,
-						content: root.content,
-						hpath: root.hpath,
-						updated: "20260101120000",
-					},
-				];
-			}
 			throw new Error(`stub has no route for: ${stmt}`);
 		},
 		async fullTextSearch() {
@@ -342,12 +325,12 @@ function writeKernelStub(config: StubConfig = {}) {
 		async getHPathByID(id) {
 			calls.push({ method: "getHPathByID", args: id });
 			if (hPathError) throw hPathError;
-			// The live-tree hpath the doc-move landed judgment and the create
-			// flow's ground-truth asserts compare against — derived from the
-			// same docRoots table the ownership and echo routes serve. An id
-			// absent from the live tree is a vanished doc: the kernel's
-			// tree-not-found error, never a fabricated value (an invented hpath
-			// turns a missing fixture into a plausible-looking kernel mismatch).
+			// The live-tree hpath the doc-move landed judgment compares
+			// against — derived from the same docRoots table the ownership and
+			// echo routes serve. An id absent from the live tree is a vanished
+			// doc: the kernel's tree-not-found error, never a fabricated value
+			// (an invented hpath turns a missing fixture into a plausible-
+			// looking kernel mismatch).
 			const root = docRoots[id];
 			if (root === undefined) {
 				throw new SiYuanApiError(-1, -1, "tree not found");
@@ -363,19 +346,33 @@ function writeKernelStub(config: StubConfig = {}) {
 			}
 			return (childrenFor[id] ?? fallbackChildren) as Record<string, unknown>[];
 		},
-		async createDocWithMarkdown(params) {
-			calls.push({ method: "createDocWithMarkdown", args: params });
+		async createDocByParent(params) {
+			calls.push({ method: "createDocByParent", args: params });
 			config.onCreate?.();
-			// The kernel mints the doc into the live tree synchronously: the
-			// post-mint hpath read-back sees the mint address over the stored
-			// title. A test may pre-seed the returned id (a live-tree divergence
-			// the title-normalization assert must catch); the seed wins.
-			const path = String(params.path);
-			docRoots["d-new"] ??= {
-				content: path.split("/").pop() ?? "",
-				hpath: path,
+			// The kernel mints the doc into the live tree synchronously before
+			// returning: register the id under the parent's display path so the
+			// root-echo poll and later by-ID reads see it.
+			const title = params.title.text;
+			const parentHpath =
+				params.parentID === null
+					? ""
+					: (docRoots[params.parentID]?.hpath ?? "");
+			const hpath = `${parentHpath}/${title}`;
+			docRoots[params.id] ??= { content: title, hpath };
+			return {
+				id: params.id,
+				document: {
+					notebook: params.notebook,
+					id: params.id,
+					parentID: params.parentID,
+					path: `/${params.id}.sy`,
+					title: { format: "plain", text: title, empty: title === "" },
+					segments: [],
+					depth: 1,
+					displayPath: hpath,
+					revision: "rev-1",
+				},
 			};
-			return "d-new";
 		},
 		async updateBlock(params) {
 			calls.push({ method: "updateBlock", args: params });
@@ -554,7 +551,7 @@ interface WriteSetupResult {
 	 * surface every write test uses. */
 	execute: WriteExec;
 	tool: { parameters: unknown; description?: string };
-	client: WriteKernelClient;
+	client: SessionKernelClient;
 	/** The circuit breaker the tool runs under (a held instance when passed
 	 * via opts.breaker). */
 	breaker: CircuitBreaker;

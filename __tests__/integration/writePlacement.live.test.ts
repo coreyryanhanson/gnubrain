@@ -22,7 +22,7 @@ import {
 } from "siyuan-kernel-primitives";
 import { CircuitBreaker } from "../../breaker.js";
 import { ContentBaselines } from "../../baselines.js";
-import type { WriteKernelClient } from "siyuan-kernel-primitives/write";
+import type { SessionKernelClient } from "../../gate.js";
 import { headingInWalk, type DocTarget } from "../../writeTarget.js";
 import { createWriteGrantState } from "../../writeConfirm.js";
 import { registerKbWrite } from "../unit/writeHarness.js";
@@ -31,6 +31,7 @@ import {
 	awaitIndexed as hAwaitIndexed,
 	mintDoc as hMintDoc,
 	heading,
+	waitNotebookReady,
 	BASE_URL,
 	INTEGRATION,
 	LIVE_TIMEOUT,
@@ -51,7 +52,8 @@ describe.skipIf(!INTEGRATION || TOKEN === "")("live write placement", () => {
 		);
 		notebookId = box.id;
 		await client.openNotebook(notebookId);
-	});
+		await waitNotebookReady(client, notebookId);
+	}, LIVE_TIMEOUT);
 
 	afterAll(async () => {
 		if (notebookId === "") return;
@@ -87,10 +89,10 @@ describe.skipIf(!INTEGRATION || TOKEN === "")("live write placement", () => {
 			intercepted = true;
 			await hook();
 		};
-		const kernel: WriteKernelClient =
+		const kernel: SessionKernelClient =
 			hook === undefined
 				? client
-				: Object.assign(Object.create(client) as WriteKernelClient, {
+				: Object.assign(Object.create(client) as SessionKernelClient, {
 						insertBlock: async (
 							params: Parameters<typeof client.insertBlock>[0],
 						) => {
@@ -120,25 +122,16 @@ describe.skipIf(!INTEGRATION || TOKEN === "")("live write placement", () => {
 	}
 
 	/** Block-index polling + fixture minting ride the shared harness helpers
-	 * (the write tool's ownership/guard queries lag createDocWithMarkdown). */
+	 * (createDocWithMarkdown's index rows lag the fixture mint). */
 	const awaitIndexed = (docId: string) =>
 		hAwaitIndexed(client, notebookId, docId);
 	const mintDoc = (title: string, markdown: string) =>
 		hMintDoc(client, notebookId, `/${title}-${run}`, markdown);
 
 	/** Fold state rides the heading's ial (`fold` attr) — invisible to the
-	 * walk, settable via the documented attr endpoint (raw fetch: the typed
-	 * client deliberately keeps the attr surface out). */
+	 * walk, settable via the typed attr write. */
 	async function setFold(blockId: string, fold: boolean): Promise<void> {
-		const res = await fetch(`${BASE_URL}/api/attr/setBlockAttrs`, {
-			method: "POST",
-			headers: {
-				Authorization: `Token ${TOKEN}`,
-				"Content-Type": "application/json",
-			},
-			body: JSON.stringify({ id: blockId, attrs: { fold: fold ? "1" : "" } }),
-		});
-		expect(res.ok).toBe(true);
+		await client.setBlockAttrs(blockId, { fold: fold ? "1" : "" });
 	}
 
 	it(

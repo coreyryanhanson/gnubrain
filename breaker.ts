@@ -1,10 +1,10 @@
 // Session-lifetime holder over the barrel's auth-dodge reducer
 // (authLockDodge): the schedule-shaped judgment — the trip threshold held in
-// reserve under the kernel's 6-failure per-IP lock, the 429 cooldown floor,
-// deadline extension, reset-on-success — lives beside authLockSeconds in
-// siyuan-kernel-primitives. This side owns only session scoping, the
-// rate-limit accounting seam (every 429 — a thrown client error
-// classified via `causeOf`, at the gate or in validation, or a
+// reserve under the kernel's 6-failure api-token IP-bucket lock, the 429
+// cooldown floor, deadline extension, reset-on-success — lives beside
+// authLockSeconds in siyuan-kernel-primitives. This side owns only session
+// scoping, the rate-limit accounting seam (every 429 — a thrown client
+// error classified via `causeOf`, at the gate or in validation, or a
 // verification-phase verdict — funnels through
 // recordRateLimitFromVerdict), and the wording state.
 //

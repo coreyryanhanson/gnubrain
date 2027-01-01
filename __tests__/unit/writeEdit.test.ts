@@ -118,7 +118,7 @@ describe("edit", () => {
 			config: {
 				...editDoc("stale paragraph"),
 				onUpdate: () => {
-					throw new SiYuanApiError(500, -1, "block [b-1] not found");
+					throw new SiYuanApiError(200, -1, "block [b-1] not found");
 				},
 			},
 		});

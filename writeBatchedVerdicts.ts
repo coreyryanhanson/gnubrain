@@ -1,13 +1,12 @@
 // The batched route's shared verdict doctrine — the wording fragments
 // every flow riding the batched kernel route (delete-section,
 // replace-section's delete leg, the section move) composes from: the
-// refusal note, the repair-first recovery lead, the index-damage and
-// cause-free clauses, the two shared truncation tails, the survivor /
-// nothing-deleted skeletons (message + envelope: the envelope owns the
-// absence split, the payload key it selects, and the payload shape), and
-// the post-walk-truncated receipt. Keyed on the route, not on a verdict
-// union — writeVerdicts is the per-verdict-arm sentence layer. Purely
-// synchronous, like writeVerdicts; the async failure ladder and its
+// refusal note, the recovery lead that carries the damaged-index cause, the
+// cause-free clause, the two shared truncation tails, the survivor /
+// nothing-deleted envelopes (sentence, absence split, payload key and
+// shape), and the post-walk-truncated receipt. Keyed on the route, not on
+// a verdict union — writeVerdicts is the per-verdict-arm sentence layer.
+// Purely synchronous, like writeVerdicts; the async failure ladder and its
 // flow-side bindings stay in writeLadder.
 
 import { partitionByAbsence, type WalkedTree } from "siyuan-kernel-primitives";
@@ -26,30 +25,29 @@ import type { VerdictKey } from "./writeVerdicts.js";
 export const BATCHED_ROUTE_REFUSAL_NOTE =
 	"on the batched route this refusal is not proof of non-application — the batch may have committed before the failure; the outline below is the current tree";
 
-/** The batched route's repair-first recovery lead — the invariant every
- * recovery clause stands on: a committed write to the doc re-upserts the
- * tree's index rows, so repair before re-issue. Each site appends its
- * own instruction — the doctrine is shared, the sentence is not. */
-export function repairFirstLead(docRef: string, reason: string): string {
-	return `recovery: make any committed write to ${docRef} first (${reason}), then `;
+/** The conditional damaged-index caveat shared by the same-doc batched
+ * flows and both section-move recovery arms: a failed restore or dirty
+ * index-repair state makes by-id deletes silently no-op behind success,
+ * and a committed write to the target re-upserts the tree's index rows;
+ * a clean rollback restores sources + blocktree synchronously and needs
+ * no repair. */
+export function repairFirstCaveat(
+	target: string,
+	reupsertEffect: string,
+): string {
+	return `if the restore failed or index repair is marked dirty, make any committed write to ${target} first (${reupsertEffect}); a clean rollback needs no repair`;
 }
 
-/** The same-doc lead the same-doc recovery clauses share verbatim
- * (delete-section's two, replace-section's one); the cross-doc move
- * builds its own through repairFirstLead. */
-export const sameDocRepairFirstLead = repairFirstLead(
-	"this doc",
-	"any other kb_write edit in it re-upserts the tree's index rows",
-);
-
-/** The batched route's by-id-delete warning — the clause every post-batch
- * recovery sentence stands on: a rolled-back batch can leave index damage
- * behind it, and a by-id delete against a damaged id silently no-ops
- * behind HTTP success. Composed into the survivor and nothing-deleted
- * sentences of both batched delete flows.
- */
-const INDEX_DAMAGE_CLAUSE =
-	"index damage (e.g. the residue of an earlier rolled-back batch) makes by-id deletes silently no-op behind success";
+/** The same-doc repair-first recovery lead that delete-section's two
+ * recovery clauses and replace-section's one share verbatim (the
+ * cross-doc move words its own recovery). */
+export const sameDocRepairFirstLead =
+	"recovery: " +
+	repairFirstCaveat(
+		"this doc",
+		"index damage from that state makes by-id deletes silently no-op behind success; a committed write re-upserts the tree's index rows",
+	) +
+	" — then ";
 
 /** The batched route's cause-free lead — the parenthetical every
  * nothing-applied batch sentence shares: the kernel reports batch
@@ -71,59 +69,9 @@ const ABSENCE_UNCONFIRMED_TAIL =
 const PRESENCE_UNCONFIRMED_TAIL =
 	"; the verification walk was depth-truncated, so deeper blocks' presence is inferred from the batch's rollback, not seen in the walk — reconcile from the outline";
 
-/** The batched-delete flows' shared survivor sentence — one skeleton for
- * delete-section's and replace-section's `members-survived` arm: the
- * batch acked but issued members are still present (the sub-cliff silent
- * no-op behind HTTP success). Cause-free by design: the kernel reports no
- * batch failure reason over HTTP, so the sentence leads with what the
- * walk shows, never an execution-path claim. The mode name, the walked
- * subject, the flow's recovery clause, and the truncation tail are the
- * only per-flow parts; the by-id-delete guard and the index-damage cause
- * are shared verbatim between the flows. Rendered only
- * through `batchedSurvivorEnvelope`. */
-function batchedSurvivorMessage(params: {
-	mode: string;
-	subject: string;
-	survivedIds: string[];
-	recovery: string;
-	truncated: boolean;
-}): string {
-	return (
-		`${params.mode} failed: the delete batch acked but ${params.survivedIds.length} ${params.subject} are still present ('${params.survivedIds.join("', '")}') — a silent no-op behind HTTP success; do NOT delete the surviving block(s) by id before a repair write — ${INDEX_DAMAGE_CLAUSE}; ${params.recovery}` +
-		(params.truncated ? ABSENCE_UNCONFIRMED_TAIL : "")
-	);
-}
-
-/** The batched-delete flows' shared nothing-deleted sentence — one
- * skeleton for delete-section's and replace-section's all-or-nothing arm:
- * the whole delete set is still present and the kernel reported no reason
- * (the ≥32 bulk path can silently void the whole batch behind an HTTP
- * success ack). The safest possible failure state, and the easiest to
- * misread as "nothing happened, try again" — the flow's guard and
- * recovery clauses carry the re-issue hazard (replace-section's negative
- * clause exists to prevent a duplicate section). The observation (what
- * the walk shows), the guard (what not to do), and the recovery clause
- * are the per-flow parts; the cause-free lead, the index-damage cause,
- * and the truncation tail are shared verbatim. Rendered only through
- * `batchedNothingDeletedEnvelope`. */
-function batchedNothingDeletedMessage(params: {
-	mode: string;
-	observation: string;
-	judgedCount: number;
-	guard: string;
-	recovery: string;
-	truncated: boolean;
-}): string {
-	return (
-		`${params.mode} did not apply: nothing was deleted — the post-write walk shows ${params.observation} (${params.judgedCount} judged) — and the kernel reported no reason over HTTP (${SILENT_BATCH_CAUSE_CLAUSE}); ${params.guard} — ${INDEX_DAMAGE_CLAUSE}; ${params.recovery}` +
-		(params.truncated ? PRESENCE_UNCONFIRMED_TAIL : "")
-	);
-}
-
 /** The batched-delete flows' shared survivor envelope — the envelope half
- * of the `members-survived` arm, composed around the shared sentence:
- * the absence split over the post-write walk (the shared primitives
- * projection), the payload key it selects
+ * of the `members-survived` arm: the absence split over the post-write
+ * walk (the shared primitives projection), the payload key it selects
  * (`deletedBlockIds` on a complete walk — what the batch verifiably
  * deleted; `unconfirmedBlockIds` on a truncated one — absence is never
  * claimed past the bound), and the payload shape. The split rides the
@@ -154,13 +102,8 @@ export function batchedSurvivorEnvelope(params: {
 }): Envelope {
 	const split = partitionByAbsence(params.splitSet, params.walk);
 	return errorEnvelope(
-		batchedSurvivorMessage({
-			mode: params.mode,
-			subject: params.subject,
-			survivedIds: params.survivedIds,
-			recovery: params.recovery,
-			truncated: split.kind === "unconfirmed",
-		}),
+		`${params.mode} failed: the delete batch acked but ${params.survivedIds.length} ${params.subject} are still present ('${params.survivedIds.join("', '")}') — a silent no-op behind HTTP success; ${params.recovery}` +
+			(split.kind === "unconfirmed" ? ABSENCE_UNCONFIRMED_TAIL : ""),
 		{
 			kb: params.kb,
 			...params.extra,
@@ -180,7 +123,6 @@ export function batchedSurvivorEnvelope(params: {
 export function batchedNothingDeletedEnvelope(params: {
 	mode: string;
 	observation: string;
-	guard: string;
 	recovery: string;
 	/** The post-write walk — its completeness is the truncation reading.
 	 * Presence past a depth bound is inferred from the batch's rollback,
@@ -195,14 +137,8 @@ export function batchedNothingDeletedEnvelope(params: {
 	tail: Record<string, unknown>;
 }): Envelope {
 	return errorEnvelope(
-		batchedNothingDeletedMessage({
-			mode: params.mode,
-			observation: params.observation,
-			judgedCount: params.judgedBlockIds.length,
-			guard: params.guard,
-			recovery: params.recovery,
-			truncated: params.walk.incomplete,
-		}),
+		`${params.mode} did not apply: nothing was deleted — the post-write walk shows ${params.observation} (${params.judgedBlockIds.length} judged) — and the kernel reported no reason over HTTP (${SILENT_BATCH_CAUSE_CLAUSE}); ${params.recovery}` +
+			(params.walk.incomplete ? PRESENCE_UNCONFIRMED_TAIL : ""),
 		{
 			kb: params.kb,
 			...params.extra,

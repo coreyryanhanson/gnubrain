@@ -107,9 +107,10 @@ export const PARTIAL_APPLY_STATUS = "applied but unverified";
 export const PARTIAL_APPLY_TAIL = "nothing remains to apply";
 
 /** The envelope marker carrying a verification-phase auth/lock event (401
- * or the kernel's per-IP 429) out of a write flow. The primitives classify
- * verification-phase auth errors into `verification-failed` instead of
- * rethrowing — the mutation already acked — so the breaker accounting
+ * or the API-token bucket's 429 for this IP) out of a write flow. The
+ * primitives classify verification-phase auth errors into
+ * `verification-failed` instead of rethrowing — the mutation already
+ * acked — so the breaker accounting
  * that runKbCall's catch otherwise performs rides the verdict envelope
  * under this key. Same role as `partialApplyState` above:
  * structured state attached to a result, read by the gate, never worded
@@ -173,10 +174,10 @@ export function versionRefusalEnvelope(
 ): Envelope {
 	return refusedEnvelope(
 		`SiYuan kernel version ${kernelVersion} does not match the pinned version ` +
-			`${pinnedVersion}. Writes are refused. Verify the new kernel against ` +
-			`the integration checklist, re-pin ` +
-			`PINNED_SIYUAN_VERSION in siyuan-kernel-primitives (its version.ts), ` +
-			`then start a new session.`,
+			`${pinnedVersion}. Writes are refused. Stage the ` +
+			`PINNED_SIYUAN_VERSION bump in siyuan-kernel-primitives (its ` +
+			`version.ts), verify the new kernel against the integration ` +
+			`checklist, then start a new session.`,
 	);
 }
 
@@ -195,11 +196,12 @@ export function rateLimitRefusalEnvelope(
 			: ` (kernel Retry-After: ${retryAfterSeconds}s)`);
 	return refusedEnvelope(
 		`SiYuan rate-limit lockout (HTTP 429): all kb calls are refused until ` +
-			`${expiry}. The lock is keyed by client IP and may have been tripped by ` +
-			`another client — your token is probably correct. Do not change the ` +
-			`token or settings, and do not retry. Report the lockout to the user ` +
-			`and pause kb work until the stated window passes. Wait out the lock ` +
-			`first, then /kb status.`,
+			`${expiry}. The lock is keyed by request source and client IP ` +
+			`(API-token calls share the api-token bucket) and may have been tripped ` +
+			`by another API-token client on this IP — your token is probably correct. ` +
+			`Do not change the token or settings, and do not retry. Report the ` +
+			`lockout to the user and pause kb work until the stated window passes. ` +
+			`Wait out the lock first, then /kb status.`,
 	);
 }
 

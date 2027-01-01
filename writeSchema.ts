@@ -266,12 +266,14 @@ export const writeSchema = Type.Object({
 	}),
 	topic: Type.Optional(
 		Type.String({
-			description: 'title for mode "create" — minted by title after the guard',
+			description:
+				'title for mode "create" — trimmed by tool policy; the kernel validates it',
 		}),
 	),
 	parentId: Type.Optional(
 		Type.String({
-			description: 'echoed docId — nested mint under this doc (mode "create")',
+			description:
+				'echoed docId — nested create under this doc (mode "create")',
 		}),
 	),
 	markdown: Type.Optional(

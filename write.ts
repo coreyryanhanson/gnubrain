@@ -1,10 +1,10 @@
 // kb_write registration: the tool surface (schema + description) and the
 // hooks the chassis injects. The ordered kernel-free entry ladder lives in
-// writePrepare.ts; create flow in writeCreate.ts; shape/schema in
-// writeSchema.ts; the per-KB grant gate in writeConfirm.ts; mint policy in
-// writeGuard.ts; the guard SQL and anchors (placement) live in the
-// primitives; shared baselines in baselines.ts, echo tails in
-// writeEcho.ts.
+// writePrepare.ts; create flow in writeCreate.ts; create guard stops in
+// writeCreateGuard.ts; shape/schema in writeSchema.ts; the per-KB grant
+// gate in writeConfirm.ts; title policy in writeGuard.ts; the guard SQL and
+// anchors (placement) live in the primitives; shared baselines in
+// baselines.ts, echo tails in writeEcho.ts.
 
 import type {
 	ExtensionAPI,
@@ -38,7 +38,7 @@ export const WRITE_TOOLSET_SPEC: ToolsetSpec = {
 const WRITE_DESCRIPTION = `Write to a GNUbrain knowledge base.
 
 Modes:
-- create — mint a new doc by title (topic), optionally nested under an echoed parentId.
+- create — create a new doc from a plain topic title, optionally nested under an echoed parentId.
 - edit — updateBlock on a blockId target (the outline carries heading IDs only; non-heading block IDs come from kb_query rows).
 - replace-section — swap a section's body in one call (the heading ID survives).
 - append — insert new content under a heading (with headingId the insert lands at the end of that heading's section by default, placement section-start puts it at the top before its subsections; omitted headingId → doc end; the anchor is always tool-derived).
@@ -50,7 +50,7 @@ Section moves (a heading blockId on move): the heading's WHOLE section moves —
 
 Rules:
 - Target only echoed IDs — docId/blockId/headingId from kb_query/kb_search/kb_read/write results, never invented. Anchors are always tool-derived; don't supply one.
-- mint by title (kernel-normalized); discover by query/search; consume by ID. Replace-first: prefer edit/replace-section over append — append is for genuinely new facts.
+- create mints the document ID and sends the trimmed title as plain text (tool policy trims and refuses empty or '/' titles; the kernel validates every other title rule); discover by query/search; consume by ID. Replace-first: prefer edit/replace-section over append — append is for genuinely new facts.
 - The body travels via markdown (inline) XOR markdownFile (path to a prepared markdown file; read once at call start) on create/edit/replace-section/append; delete/move/delete-section carry neither.
 - The title guard stops exact/near matches on create and returns the existing docs (docId, outline, spilled markdown) — reconcile by docId, or mint a conscious duplicate with confirmNew: true (you learn this exit from the rejection; do not pass it preemptively).
 - Writes are approved once per KB per interaction via a dialog that names the KB only (no op detail): Yes grants for the interaction, 'Always this session' for the session, any other answer denies that KB until the interaction ends — do not retry within the interaction. allowUnattendedWrites: true skips the dialog in any session; headless sessions deny writes unless it is set. The discovery name 'kbs' is read-only; writes always target a real KB by name.

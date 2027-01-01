@@ -14,6 +14,11 @@
   rejected as KB names at config load, like `all` and `tools`. Rename the KB.
 - `--`-prefixed tokens in `/kb` input are flags, so a KB named `--foo` can no
   longer be addressed via `/kb`. Rename it.
+- **Node requirement raised to 22.22.1** — required by
+  `siyuan-kernel-primitives` 0.2.0; Node 20 is past end of life.
+- **`kb_write` `create` is now ID-addressed** — the kernel resolves
+  `parentId`, and failures report structured reasons instead of the old
+  path-addressed wording.
 
 ### Added
 
@@ -27,6 +32,20 @@
 
 ### Changed
 
+- **Requires SiYuan 3.9.1** — writes are refused against other versions, and
+  SQL writes through `kb_query` affect only the derived index.
+- **Rate-limit cooldown floor raised to 120s** — up from 60s.
+- **Title preflight validates only what the tool owns** — titles are trimmed,
+  empty or `/`-containing titles are refused locally, and other invalid
+  titles surface the kernel's `invalidTitle` refusal.
+- **Delete receipts cover everything removed** — block deletes report
+  cascade descendants and orphaned references; doc deletes flag a truncated
+  scan.
+- **Write preflight checks expanded** — doc deletes and moves verify the
+  target belongs to the source notebook (`not-in-source` /
+  `destination-not-in-source`); append/insert refuse an unexpected pre-state
+  or missing anchor (`foreign-walk`, `anchor-absent`); section moves refuse
+  an empty doc-end destination (`empty-destination`).
 - **`/kb` now runs on [`pi-input`](https://github.com/coreyryanhanson/pi-input)
   0.1.1** (new regular runtime dependency), which owns tokenization, dispatch,
   completions, and help/refusal wording.

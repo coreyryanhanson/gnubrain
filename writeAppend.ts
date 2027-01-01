@@ -17,6 +17,8 @@ import { finishWrite } from "./writeResult.js";
 import {
 	appendAnchorEcho,
 	appendWalkTruncatedMessage,
+	foreignWalkMessage,
+	insertAnchorAbsentMessage,
 	insertLandedRefusal,
 } from "./writeVerdicts.js";
 
@@ -54,6 +56,18 @@ export async function runAppendMode(
 		// call — the anchor and the landed judgment's pre-write evidence
 		// would derive from an incomplete tree.
 		return refusedEnvelope(appendWalkTruncatedMessage, {
+			kb: name,
+			anchor: echo,
+		});
+	}
+	if (outcome.kind === "foreign-walk") {
+		return refusedEnvelope(
+			foreignWalkMessage("pre-write", doc, outcome.walkRootId),
+			{ kb: name, anchor: echo },
+		);
+	}
+	if (outcome.kind === "anchor-absent") {
+		return refusedEnvelope(insertAnchorAbsentMessage(outcome.anchorId, doc), {
 			kb: name,
 			anchor: echo,
 		});

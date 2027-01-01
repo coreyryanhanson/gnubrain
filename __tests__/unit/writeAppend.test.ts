@@ -4,7 +4,12 @@
 
 import { describe, expect, it } from "vitest";
 import { headingInWalk } from "../../writeTarget.js";
-import { SiYuanApiError, contentHash } from "siyuan-kernel-primitives";
+import {
+	SiYuanApiError,
+	SiYuanAuthError,
+	SiYuanRateLimitError,
+	contentHash,
+} from "siyuan-kernel-primitives";
 import { statementKind } from "siyuan-kernel-primitives/testing";
 import {
 	servedHash,
@@ -240,7 +245,7 @@ describe("append", () => {
 			config: {
 				childrenFor: BOUNDED_DOC,
 				onInsert: () => {
-					throw new SiYuanApiError(500, -1, "block [h1b] not found");
+					throw new SiYuanApiError(200, -1, "block [h1b] not found");
 				},
 			},
 		});
@@ -250,4 +255,34 @@ describe("append", () => {
 		expect(result.outline).toBeDefined();
 		expect(result.anchor).toBe("nextID=h1b (next heading)");
 	});
+
+	it.each([
+		["auth", new SiYuanAuthError(401), { kind: "auth", status: 401 }],
+		[
+			"rate-limit",
+			new SiYuanRateLimitError(429, 90),
+			{ kind: "rate-limit", retryAfterSeconds: 90 },
+		],
+	])(
+		"an %s failure in the error-path echo still carries authEvent for gate accounting",
+		async (_, failure, expected) => {
+			let arm: ((err: Error) => void) | undefined;
+			const failing = setup({
+				config: {
+					childrenFor: BOUNDED_DOC,
+					armWalkError: (set) => {
+						arm = set;
+					},
+					onInsert: () => {
+						arm?.(failure);
+						throw new SiYuanApiError(200, -1, "block [h1b] not found");
+					},
+				},
+			});
+			const result = await failing.execute(appendParams("h1"));
+			expect(result.status).toBe("error");
+			expect(result.message).toContain("block [h1b] not found");
+			expect(result.authEvent).toEqual(expected);
+		},
+	);
 });

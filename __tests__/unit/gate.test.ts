@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
 	AUTH_DODGE_THRESHOLD,
+	authLockSeconds,
 	SiYuanAuthError,
 	SiYuanNetworkError,
 	SiYuanRateLimitError,
@@ -24,6 +25,7 @@ import {
 import { validation } from "./fixtures.js";
 
 const NOW = 1_000_000_000;
+const COOLDOWN_FLOOR_MS = authLockSeconds(7) * 1000;
 
 function kernelStub(
 	getVersion: () => Promise<string> = async () => PINNED_SIYUAN_VERSION,
@@ -134,7 +136,9 @@ describe("guardCall dispatch gate", () => {
 			breaker,
 			kb: "recipes",
 			arity: "single",
-			now: NOW + 60_000,
+			// The cooldown floor is the kernel's post-429 auth-lock floor,
+			// not the 60s served.
+			now: NOW + COOLDOWN_FLOOR_MS,
 		});
 		expect(result.ok).toBe(true);
 	});
@@ -167,12 +171,11 @@ describe("runKbCall version-drift warning", () => {
 		expect(envelope.drift).toContain("writes are refused");
 	});
 
-	it("no drift field on a probe-ok session, and gateWriteAttempt still refuses writes statically", async () => {
-		const breaker = new CircuitBreaker();
+	it("no drift field on a probe-ok session", async () => {
 		const ok = await runKbCall(
 			{
 				validation: validation(),
-				breaker,
+				breaker: new CircuitBreaker(),
 				kb: "recipes",
 				arity: "single",
 				now: NOW,
@@ -180,19 +183,6 @@ describe("runKbCall version-drift warning", () => {
 			async () => ({ status: "ok", message: "" }),
 		);
 		expect(ok.drift).toBeUndefined();
-
-		const drifted = validation({
-			probe: { verdict: "drift", kernelVersion: "3.8.5" },
-		});
-		const refusal = expectRefusal(
-			await gateWriteAttempt({
-				validation: drifted,
-				kernel: kernelStub(async () => "3.8.5").client,
-				breaker,
-				now: NOW,
-			}),
-		);
-		expect(refusal.envelope.message).toContain("3.8.5");
 	});
 });
 
@@ -262,7 +252,7 @@ describe("runKbCall error classification", () => {
 		expect(envelope.status).toBe("refused");
 		// Lockout, cause, self-healing expiry quoting the served Retry-After.
 		expect(envelope.message).toContain("HTTP 429");
-		expect(envelope.message).toContain("keyed by client IP");
+		expect(envelope.message).toContain("keyed by request source and client IP");
 		expect(envelope.message).toContain("Retry-After: 120s");
 		// Do-not-change-token / do-not-retry guidance, and the wait-then-/kb status rule.
 		expect(envelope.message).toContain("Do not change the token or settings");
@@ -296,7 +286,7 @@ describe("runKbCall error classification", () => {
 				breaker,
 				kb: "recipes",
 				arity: "single",
-				now: NOW + 120_000,
+				now: NOW + COOLDOWN_FLOOR_MS,
 			},
 			async () => {
 				kernelCalls++;
@@ -525,20 +515,22 @@ describe("runKbCall error classification", () => {
 
 describe("write gate", () => {
 	it("version drift fails closed with the static refusal naming both versions", async () => {
-		const { client, calls } = kernelStub();
-		const v = validation({
-			probe: { verdict: "drift", kernelVersion: "3.9.0" },
+		const drifted = validation({
+			probe: { verdict: "drift", kernelVersion: "3.8.5" },
 		});
-		const envelope = expectRefusal(
+		const { client, calls } = kernelStub(async () => "3.8.5");
+		const refusal = expectRefusal(
 			await gateWriteAttempt({
-				validation: v,
+				validation: drifted,
 				kernel: client,
 				breaker: new CircuitBreaker(),
+				now: NOW,
 			}),
 		);
-		expect(envelope.envelope.message).toContain("3.9.0");
-		expect(envelope.envelope.message).toContain(PINNED_SIYUAN_VERSION);
-		expect(envelope.envelope.message).toContain("PINNED_SIYUAN_VERSION");
+		const message = refusal.envelope.message;
+		expect(message).toContain("3.8.5");
+		expect(message).toContain(PINNED_SIYUAN_VERSION);
+		expect(message).toContain("PINNED_SIYUAN_VERSION");
 		expect(calls).toEqual([]); // drift verdict is cached — no extra probe
 	});
 
@@ -771,7 +763,7 @@ describe("runKbCall verification-phase auth accounting", () => {
 		const breaker = new CircuitBreaker();
 		const envelope = await runKbCall(gatedWrite(breaker), async () =>
 			errorEnvelope(
-				"the kernel's per-IP auth lock refused the write's verification read (HTTP 429): SiYuan rate-limited the request (HTTP 429, Retry-After 90s)",
+				"the kernel's API-token auth lock refused the write's verification read (HTTP 429): SiYuan rate-limited the request (HTTP 429, Retry-After 90s)",
 				{
 					kb: "recipes",
 					verificationFailed: true,

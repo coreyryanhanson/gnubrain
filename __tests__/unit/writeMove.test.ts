@@ -353,7 +353,7 @@ describe("block-level move", () => {
 
 	it("doc-level: kernel rejections (the depth cap) surface verbatim", async () => {
 		const harness = moveHarness(() => {
-			throw new SiYuanApiError(500, -1, "depth level exceeded");
+			throw new SiYuanApiError(200, -1, "depth level exceeded");
 		});
 		const result = await harness.execute({
 			kb: "recipes",

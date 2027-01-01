@@ -25,19 +25,12 @@ import {
 	UNCONFIRMED_SET_RECONCILE,
 } from "./writeBatchedVerdicts.js";
 
-/** Delete-section's own recovery clauses — per-flow composites over the
- * shared batched-route doctrine (canonical home: writeBatchedVerdicts.ts,
- * the repair-first lead and the index-damage clause; replace-section's
- * recovery adds the never-re-run clause its sequence demands): the
- * sequencing is repair write first, then the recovery branch's
- * prescription. Both arms carry the repair-first guidance;
- * persistent survivors stop and report — a re-issue must not loop. The
- * survivor arm has one branch: when the heading is NOT among the
- * survivors the re-issue would refuse `heading-absent` (the members are
- * orphaned — their ownership moved to the preceding heading), so after
- * the repair write the survivors are an ordinary by-id cleanup. The
- * sentences themselves are the shared batched skeletons — the doctrine
- * is per-flow, the skeleton is not. */
+/** Delete-section's per-flow recovery clauses over the shared
+ * `sameDocRepairFirstLead` (writeBatchedVerdicts.ts). Persistent survivors
+ * stop and report — a re-issue must not loop. When the heading is not
+ * among the survivors, a whole-section re-issue would refuse
+ * `heading-absent` (the members are orphaned under the preceding heading),
+ * so the survivors are an ordinary by-id cleanup. */
 const batchRecoveryClause =
 	sameDocRepairFirstLead +
 	"re-issue this whole-section delete ONCE; if block(s) still survive that re-issue, stop and report — do not loop";
@@ -143,17 +136,13 @@ export async function runDeleteSectionMode(
 				});
 			}
 			case "nothing-deleted": {
-				// All-or-nothing arm — cause-free by design: the kernel reports
-				// no batch failure reason over HTTP, and the walk cannot
-				// distinguish a clean rollback from damaged-index residue, so
-				// the wording leads with what the walk observed, never an
-				// execution-path claim. The outline tail IS the walk evidence.
+				// Cause-free arm: the walk cannot distinguish a clean rollback
+				// from damaged-index residue, so the wording leads with what it
+				// observed. The outline tail IS the walk evidence.
 				const tail = await echoTail(input, doc, verdict.postWalk);
 				return batchedNothingDeletedEnvelope({
 					mode: "delete-section",
 					observation: "every section block still present",
-					guard:
-						"do NOT re-issue before a repair write and do NOT delete the section's block(s) by id",
 					recovery: batchRecoveryClause,
 					walk: verdict.postWalk,
 					kb: name,

@@ -12,8 +12,11 @@ import {
 	causeOf,
 	probeKernel,
 	type KernelCause,
+	type KernelProbeClient,
 	type KernelProbeResult,
+	type KernelReadClient,
 } from "siyuan-kernel-primitives";
+import type { WriteKernelClient } from "siyuan-kernel-primitives/write";
 import { CircuitBreaker } from "./breaker.js";
 import { trackKernel } from "./kernelContact.js";
 import {
@@ -53,6 +56,12 @@ export function shapeRefusal(validation: SessionValidation): Envelope | null {
 	if (validation.shapeErrors.length === 0) return null;
 	return configRefusalEnvelope(validation.shapeErrors);
 }
+
+/** The session's single kernel handle: the read, write, and probe surfaces
+ * the shared session hooks expose to both toolsets. */
+export type SessionKernelClient = WriteKernelClient &
+	KernelReadClient &
+	KernelProbeClient;
 
 /** The session-state hooks every kb tool registration receives: closures
  * over session-start state, so masking and post-toggle scope compose
@@ -330,10 +339,10 @@ export async function runKbCall<K extends object>(
 	// includes a malformed result: the transport succeeded, so contact is real.
 	// Exception: a verification-phase auth/lock verdict (the primitives
 	// classify those instead of rethrowing — the mutation already acked, so
-	// the marker accounts for the event here). The kernel's per-IP FailCount
-	// advanced behind this op's transport success, so the event is counted
-	// and reset-on-success is skipped — resetting would let the next write
-	// pass a gate the kernel is actively refusing.
+	// the marker accounts for the event here). The kernel's api-token bucket
+	// FailCount advanced behind this op's transport success, so the event is
+	// counted and reset-on-success is skipped — resetting would let the next
+	// write pass a gate the kernel is actively refusing.
 	const now = input.now ?? Date.now();
 	const authEvent = authLockEventOf(result);
 	if (authEvent?.kind === "auth") {

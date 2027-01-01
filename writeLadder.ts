@@ -16,6 +16,7 @@ import { causeOf } from "siyuan-kernel-primitives";
 import type {
 	BatchedRefusal,
 	BatchedUnverified,
+	JudgedKernelRefusal,
 	JudgedTransportFailure,
 	MutationFailure,
 } from "siyuan-kernel-primitives/write";
@@ -66,11 +67,12 @@ export async function mutationFailureEnvelope(
 		/** The flow's own verdict key — spread verbatim, never re-worded
 		 * here. */
 		extra?: VerdictKey;
-		/** The unconfirmed-block payload for the transport-unverified arm —
-		 * the set that may be gone when the mutation's outcome is unknown.
-		 * The batched flows (delete-section, the section move) supply their
-		 * whole judged set (the batch's post-issue pre-ack throw leaves the
-		 * entire set unjudged); the other flows leave it unset. */
+		/** The unconfirmed-block payload for the outcome-unknown arms — the
+		 * set that may be gone when the mutation's outcome is unknown. The
+		 * batched flows (delete-section, the section move) supply their whole
+		 * judged set on both kernel-refused and transport-unverified (the
+		 * batch's post-issue pre-ack throw leaves the entire set unjudged);
+		 * the other flows leave it unset. */
 		unconfirmedBlockIds?: string[];
 		/** A flow-supplied clause appended to the kernel's verbatim
 		 * rejection on the kernel-refused arm — the route residual the
@@ -78,6 +80,10 @@ export async function mutationFailureEnvelope(
 		 * (BATCHED_ROUTE_REFUSAL_NOTE), rendered through
 		 * `batchedMutationFailure`. */
 		refusalNote?: string;
+		/** Flow-supplied recovery clause replacing the default outline
+		 * re-fetch on the transport-unverified arm (create has no doc
+		 * target and checks the mintedId instead). */
+		transportRecovery?: string;
 		tail: () => Promise<Record<string, unknown>>;
 	},
 ): Promise<Envelope> {
@@ -85,15 +91,18 @@ export async function mutationFailureEnvelope(
 		case "drift":
 			return driftRefusal(outcome.observed);
 		case "transport-unverified":
-			return errorEnvelope(transportUnverifiedMessage(outcome.detail), {
-				kb: opts.kb,
-				verificationFailed: true,
-				...opts.extra,
-				...(opts.unconfirmedBlockIds !== undefined && {
-					unconfirmedBlockIds: opts.unconfirmedBlockIds,
-				}),
-				...(await opts.tail()),
-			});
+			return errorEnvelope(
+				transportUnverifiedMessage(outcome.detail, opts.transportRecovery),
+				{
+					kb: opts.kb,
+					verificationFailed: true,
+					...opts.extra,
+					...(opts.unconfirmedBlockIds !== undefined && {
+						unconfirmedBlockIds: opts.unconfirmedBlockIds,
+					}),
+					...(await opts.tail()),
+				},
+			);
 		case "kernel-refused":
 			return errorEnvelope(
 				opts.refusalNote
@@ -102,6 +111,9 @@ export async function mutationFailureEnvelope(
 				{
 					kb: opts.kb,
 					...opts.extra,
+					...(opts.unconfirmedBlockIds !== undefined && {
+						unconfirmedBlockIds: opts.unconfirmedBlockIds,
+					}),
 					...(await opts.tail()),
 				},
 			);
@@ -139,15 +151,17 @@ export function mutationFailure(
  * flows (delete-section, the section move) render their shared arms
  * through, so the route's residual wording lives exactly once: `drift`
  * rides bare (nothing is known to have landed); `kernel-refused` carries
- * BATCHED_ROUTE_REFUSAL_NOTE — on the batched route a refused-by-HTTP is
- * not proof of non-application, because the kernel can fail after the
- * batch has committed (the post-commit echo re-marshal);
- * `transport-unverified` carries the WHOLE judged set — no ack means the
- * commit-wait guarantee does not apply, and the whole set is what may be
- * gone. The flows' post-mutation arms are their own and stay flow-side. */
+ * BATCHED_ROUTE_REFUSAL_NOTE and the WHOLE judged set — on the batched
+ * route a refused-by-HTTP is not proof of non-application, because the
+ * kernel can fail after the batch has committed (the post-commit echo
+ * re-marshal); `transport-unverified` carries the WHOLE judged set — no
+ * ack means the commit-wait guarantee does not apply, and the whole set is
+ * what may be gone. The flows' post-mutation arms are their own and stay
+ * flow-side. */
 function batchedMutationFailure(
 	outcome:
-		| Extract<MutationFailure, { kind: "drift" | "kernel-refused" }>
+		| Extract<MutationFailure, { kind: "drift" }>
+		| JudgedKernelRefusal
 		| JudgedTransportFailure,
 	input: WriteFlowBase,
 	doc: DocTarget,
@@ -157,6 +171,7 @@ function batchedMutationFailure(
 		return mutationFailureEnvelope(outcome, {
 			kb: input.name,
 			extra,
+			unconfirmedBlockIds: outcome.judgedBlockIds,
 			refusalNote: BATCHED_ROUTE_REFUSAL_NOTE,
 			tail: () => errorTail(input, doc),
 		});

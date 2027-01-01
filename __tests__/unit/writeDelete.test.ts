@@ -8,6 +8,7 @@ import {
 	SiYuanNetworkError,
 	SiYuanRateLimitError,
 } from "siyuan-kernel-primitives";
+import { statementKind } from "siyuan-kernel-primitives/testing";
 import {
 	expectUnverified,
 	nestChain,
@@ -58,6 +59,7 @@ describe("delete", () => {
 		// A plain block is not a heading — the heading-delete report stays out of a
 		// block-level receipt (the suppression pin rides the ok case).
 		expect(result.message).not.toContain("left in place");
+		expect(result.message).not.toContain("may go unreported");
 		expect(result.orphanedMembers).toBeUndefined();
 		// Walk-count pin: the fresh-content judgment rides the primitive's own
 		// stake walk — stake walk + post-delete verification walk, no third.
@@ -222,10 +224,10 @@ describe("delete", () => {
 	});
 
 	it("a verification-phase 429 keeps the may-already-be-applied fact the rethrow erased", async () => {
-		// The mutation acked, the post-delete walk hit the per-IP lock: the
-		// verdict must word the lock (every authed call re-arms it), keep the
-		// applied fact, and carry the authEvent marker runKbCall's breaker
-		// accounting consumes.
+		// The mutation acked, the post-delete walk hit the api-token bucket's
+		// lock for this IP: the verdict must word the lock (every authed call
+		// re-arms it), keep the applied fact, and carry the authEvent marker
+		// runKbCall's breaker accounting consumes.
 		let arm: ((err: Error) => void) | undefined;
 		const { execute, calls } = setup({
 			config: {
@@ -338,6 +340,71 @@ describe("delete", () => {
 		expect(result.deletedBlocks).toEqual([{ blockId: "p1", content: "body" }]);
 	});
 
+	it("block-level container delete: receipt and orphan-ref scan cover the target and its cascade descendants", async () => {
+		const { execute, calls } = setup({
+			config: {
+				blockRows: [{ id: "c1", content: "container" }],
+				childrenFor: {
+					"d-doc": [walkBlock("c1", "b", "", "container")],
+					c1: [
+						walkBlock("p1", "p", "", "first child", "c1", "b"),
+						walkBlock("p2", "p", "", "second child", "c1", "b"),
+					],
+				},
+				cascadeDelete: true,
+			},
+		});
+		const result = await execute({
+			kb: "recipes",
+			mode: "delete",
+			docId: "d-doc",
+			blockId: "c1",
+		});
+		expect(result.status).toBe("ok");
+		expect(result.deletedBlocks).toEqual([
+			{ blockId: "c1", content: "container" },
+			{ blockId: "p1", content: "first child" },
+			{ blockId: "p2", content: "second child" },
+		]);
+		// The backlink scan covers the whole deleted closure, not just the
+		// target. The stub's refs route ignores the id set, so pin the query.
+		const refsCall = calls.find(
+			(c) =>
+				c.method === "query" &&
+				statementKind(String(c.args)) === "refs-backlink",
+		);
+		expect(String(refsCall?.args)).toContain("('c1', 'p1', 'p2')");
+		// Stake walk (root + container recursion) + post-delete walk only.
+		expect(
+			calls.filter((c) => c.method === "getChildBlocks").map((c) => c.args),
+		).toEqual(["d-doc", "c1", "d-doc"]);
+	});
+
+	it("doc-level delete past the walk depth bound: the ok message names the seen-prefix receipt", async () => {
+		const harness = setup({
+			config: {
+				childrenFor: { "d-doc": [walkBlock("p1", "p", "", "body")] },
+			},
+		});
+		nestChain(harness.childrenFor, "d-doc", 33);
+		const result = await harness.execute({
+			kb: "recipes",
+			mode: "delete",
+			docId: "d-doc",
+			doc: true,
+		});
+		expect(result.status).toBe("ok");
+		expect(result.message).toContain("depth bound");
+		// The truncated walk bounds the orphan-ref scan too: the count is not a
+		// full-doc claim.
+		expect(result.message).toContain(
+			"0 doc(s) with orphaned refs (seen prefix only)",
+		);
+		expect(result.message).toContain(
+			"both the orphan-ref count and this block list cover only the seen prefix",
+		);
+	});
+
 	it("a delete receipt over the preview budget spills: the pointer rides, the inline field goes", async () => {
 		const { execute } = setup({
 			config: {
@@ -421,31 +488,6 @@ describe("delete — the heading-delete report", () => {
 		});
 		expect(result.status).toBe("ok");
 		expect(result.message).not.toContain("left in place");
-		expect(result.orphanedMembers).toBeUndefined();
-	});
-
-	it("a plain block's ok receipt carries no report and no degrade — nothing to report", async () => {
-		// A paragraph orphan nothing: the projection's not-a-heading arm
-		// suppresses silently — the degraded line (which mentions section
-		// members) would be a false alarm on a non-heading delete.
-		const { execute } = setup({
-			config: {
-				blockRows: [{ id: "p1", content: "Body" }],
-				childrenFor: {
-					"d-doc": [walkBlock("p1", "p", "", "Body")],
-				},
-				cascadeDelete: true,
-			},
-		});
-		const result = await execute({
-			kb: "recipes",
-			mode: "delete",
-			docId: "d-doc",
-			blockId: "p1",
-		});
-		expect(result.status).toBe("ok");
-		expect(result.message).not.toContain("left in place");
-		expect(result.message).not.toContain("may go unreported");
 		expect(result.orphanedMembers).toBeUndefined();
 	});
 

@@ -19,6 +19,7 @@ import {
 } from "pi-input/command";
 import { SiYuanKernelClient } from "siyuan-kernel-primitives";
 import { CircuitBreaker } from "./breaker.js";
+import { type SessionKernelClient } from "./gate.js";
 import { dispatchKbCommand } from "./kbCommand.js";
 import { KB_SCOPE_ENTRY_TYPE, latestPersistedScope } from "./kbScope.js";
 import { kbSpec, type KbCommandPath } from "./kbSpec.js";
@@ -48,7 +49,6 @@ import {
 	clearSessionGrants,
 	createWriteGrantState,
 } from "./writeConfirm.js";
-import { type WriteKernelClient } from "siyuan-kernel-primitives/write";
 import { registerWriteToolAndToolset } from "./write.js";
 import { type WriteToolHooks } from "./writePrepare.js";
 
@@ -56,7 +56,7 @@ import { type WriteToolHooks } from "./writePrepare.js";
 // validation, scope resolution, breaker/cooldown gate, status slot, the
 // /kb command (scope toggles + recovery), the read tools (kb_query /
 // kb_search / kb_read) and read toolset, kb_write (per-KB write grant gate
-// + six write modes), and the write toolset (requires the read toolset —
+// + the write modes), and the write toolset (requires the read toolset —
 // live-toggle cascade), the /kb tools write verb, the fresh-content
 // baselines, and the write-mode dispatch.
 // All of it hangs off the same register(pi, deps) seam.
@@ -75,7 +75,7 @@ export interface GnubrainDeps {
 	 * and degrade the whole session. */
 	readFile?: (path: string) => Promise<string>;
 	/** Test seam for the kernel client. */
-	createClient?: (baseUrl: string, token: string) => WriteKernelClient;
+	createClient?: (baseUrl: string, token: string) => SessionKernelClient;
 }
 
 function defaultReadFile(path: string): Promise<string> {
@@ -92,7 +92,7 @@ export default function register(pi: ExtensionAPI, deps: GnubrainDeps = {}) {
 	let validation: SessionValidation | undefined;
 	const breaker = new CircuitBreaker();
 	// Kernel client built from the freshest settings on every validation pass.
-	let kernelClient: WriteKernelClient | undefined;
+	let kernelClient: SessionKernelClient | undefined;
 	// Session-scoped fresh-content baselines: the read tools feed it where
 	// content is served, the write precondition checks against it (empty
 	// after resume/fork, the no-baseline fallback applies).
@@ -167,10 +167,11 @@ export default function register(pi: ExtensionAPI, deps: GnubrainDeps = {}) {
 			globalSettingsPath(),
 			projectSettingsPath(ctx.cwd),
 		);
-		// An armed 429 cooldown means the kernel refuses us per-IP and any call
-		// extends the lock — including the validation probes. The client is
-		// still built first (a pure constructor, no I/O): the gate refuses
-		// locally while the lock is armed, and after it expires calls get an
+		// An armed 429 cooldown means the kernel refuses us in the api-token
+		// bucket for this IP and any call extends the lock — including the
+		// validation probes. The client is still built first (a pure
+		// constructor, no I/O): the gate refuses locally while the lock is
+		// armed, and after it expires calls get an
 		// honest "validation skipped" refusal instead of "stale or encrypted"
 		// until /kb status re-validates for real. In-process only: restarting
 		// pi (or the kernel) starts fresh by design — do not persist the deadline.

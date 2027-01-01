@@ -67,11 +67,11 @@ describe.skipIf(!INTEGRATION || TOKEN === "")("read-side cases", () => {
 	function writeSetup(validation: SessionValidation = fixtures.validation) {
 		const createCalls: Record<string, unknown>[] = [];
 		const kernel = Object.assign(Object.create(client), {
-			createDocWithMarkdown: async (
-				p: Parameters<SiYuanKernelClient["createDocWithMarkdown"]>[0],
+			createDocByParent: async (
+				p: Parameters<SiYuanKernelClient["createDocByParent"]>[0],
 			) => {
 				createCalls.push(p as unknown as Record<string, unknown>);
-				return client.createDocWithMarkdown(p);
+				return client.createDocByParent(p);
 			},
 		}) as SiYuanKernelClient;
 		const { pi, runToolDetails } = createFakePi();
@@ -225,10 +225,30 @@ describe.skipIf(!INTEGRATION || TOKEN === "")("read-side cases", () => {
 	);
 
 	// -------------------------------------------------------------------
-	// Title-guard kernel round-trip — the refusal-side mint facts are
-	// unit-pinned zero-kernel in writeGuard.test.ts; what stays live is
-	// the clean-title round-trip below.
+	// Title-guard kernel round-trip — the refusal-side title preflight facts
+	// are unit-pinned zero-kernel in writeGuard.test.ts; what stays live is
+	// the clean-title round-trip and the kernel's residual title refusal.
 	// -------------------------------------------------------------------
+
+	it(
+		"a title the tool preflight passes still surfaces the kernel's invalidTitle refusal with same wording",
+		async () => {
+			const w = writeSetup();
+			const r = await w.run({
+				kb: "fixture-a",
+				mode: "create",
+				topic: `tab\tsep ${stamp}-${++seq}`,
+				markdown: "never written",
+			});
+			expect(r.status).toBe("error");
+			expect(r.reason).toBe("invalidTitle");
+			expect(r.stage).toBe("validate");
+			expect(r.message).toMatch(
+				/create refused \(invalidTitle\): the kernel rejected the title — .+ — rephrase the title/,
+			);
+		},
+		LIVE_TIMEOUT,
+	);
 
 	it(
 		"renameDocByID mid-test — the guard re-finds by the new stored title",
@@ -312,7 +332,8 @@ describe.skipIf(!INTEGRATION || TOKEN === "")("read-side cases", () => {
 			expect(dup.status).toBe("duplicate");
 			expect(String(dup.message)).toContain(String(child.docId));
 
-			// Stale/foreign parent: fail loud before any mint.
+			// Stale/foreign parent: the kernel resolves the parent under the
+			// create lock and refuses without minting a child document.
 			const orphan = await w.run({
 				kb: "fixture-a",
 				mode: "create",
@@ -321,8 +342,12 @@ describe.skipIf(!INTEGRATION || TOKEN === "")("read-side cases", () => {
 				markdown: "x",
 			});
 			expect(orphan.status).toBe("error");
-			expect(String(orphan.message)).toContain("does not resolve to a doc");
-			expect(w.createCalls).toHaveLength(2); // parent + child only
+			expect(orphan.reason).toBe("parentUnavailable");
+			expect(orphan.stage).toBe("source");
+			expect(String(orphan.message)).toMatch(
+				/create refused \(parentUnavailable\): .*re-address/,
+			);
+			expect(w.createCalls).toHaveLength(3); // parent + child + refused orphan
 		},
 		LIVE_TIMEOUT,
 	);

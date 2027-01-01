@@ -92,7 +92,7 @@ describe("replace-section", () => {
 			config: {
 				childrenFor: REPLACE_DOC,
 				onInsert: () => {
-					throw new SiYuanApiError(500, -1, "block [h2] not found");
+					throw new SiYuanApiError(200, -1, "block [h2] not found");
 				},
 			},
 		});
@@ -177,7 +177,11 @@ describe("replace-section", () => {
 		// The by-id cleanup instruction is safe only behind the repair-first
 		// lead — the lead rides the sentence and precedes the instruction.
 		expect(result.message).toContain(
-			"do NOT delete the surviving block(s) by id before a repair write",
+			"recovery: if the restore failed or index repair is marked dirty",
+		);
+		// The damaged-index cause is stated once; the recovery clause owns it.
+		expect(result.message.match(/silently no-op behind success/g)).toHaveLength(
+			1,
 		);
 		expect(result.message.indexOf("make any committed write")).toBeLessThan(
 			result.message.indexOf("delete the surviving old-section block(s) by id"),
@@ -298,7 +302,7 @@ describe("replace-section", () => {
 		expect(result.message).toContain("nothing was deleted");
 		expect(result.message).toContain("beside the replacement");
 		expect(result.message).toContain(
-			"do NOT delete the old-section block(s) by id before a repair write",
+			"recovery: if the restore failed or index repair is marked dirty",
 		);
 		// The composite doctrine: the repair-first lead precedes the by-id
 		// cleanup instruction, and the negative clause forbids the re-issue.

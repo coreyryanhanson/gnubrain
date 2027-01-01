@@ -1,23 +1,21 @@
-// writeGuard tests — mint policy rejections and the execute-driven title
-// guard cases (duplicate/near stops, confirmNew bypass) through the
-// registered kb_write tool via the shared harness. The pure pattern cases
-// (LIKE escaping, verbatim stored-form patterns, near-match variants,
-// statement shapes) live in siyuan-kernel-primitives, beside the builders.
+// writeGuard tests — title preflight rejections and the execute-driven
+// title guard cases (duplicate/near stops, confirmNew bypass) through
+// the registered kb_write tool via the shared harness. The pure pattern
+// cases (LIKE escaping, verbatim stored-form patterns, near-match
+// variants, statement shapes) live in siyuan-kernel-primitives, beside
+// the builders.
 
 import { describe, expect, it } from "vitest";
 import { GUARD_EXACT_CAP, GUARD_NEAR_CAP } from "siyuan-kernel-primitives";
 import { statementKind } from "siyuan-kernel-primitives/testing";
-import { validateMintTitle } from "../../writeGuard.js";
+import { validateTitlePreflight } from "../../writeGuard.js";
 import { DEFAULT_CHILDREN, base, setup } from "./writeHarness.js";
 
-describe("mint policy", () => {
-	it("rejects each mint violation with its message and zero kernel calls", async () => {
+describe("title preflight policy", () => {
+	it("rejects each tool-policy violation with its message and zero kernel calls", async () => {
 		const cases: [string, string][] = [
 			[" ", "empty after trim"],
 			["a/b", "contains '/'"],
-			["x".repeat(513), "512 runes"],
-			["has\ttab", "tab/newline/control"],
-			["has\nnewline", "tab/newline/control"],
 		];
 		for (const [topic, expected] of cases) {
 			const { execute, calls } = setup();
@@ -28,9 +26,12 @@ describe("mint policy", () => {
 		}
 	});
 
-	it("trims before validating", () => {
-		const mint = validateMintTitle(" Docker Networking ");
-		expect(mint.ok && mint.title).toBe("Docker Networking");
+	it("trims before validating and leaves kernel-owned boundaries to kernel validation", () => {
+		const preflight = validateTitlePreflight(" Docker Networking ");
+		expect(preflight.ok && preflight.title).toBe("Docker Networking");
+		for (const topic of [".", "..", "x".repeat(513), "has\ttab"]) {
+			expect(validateTitlePreflight(topic).ok).toBe(true);
+		}
 	});
 });
 
@@ -82,11 +83,11 @@ describe("title guard", () => {
 		expect(walked.size).toBeLessThanOrEqual(GUARD_NEAR_CAP);
 	});
 
-	it("separator-only titles mint instead of failing on malformed SQL", async () => {
+	it("separator-only titles create instead of failing on malformed SQL", async () => {
 		const { execute, calls } = setup();
 		const r = await execute({ ...base, topic: "-" });
 		expect(r.status).toBe("ok");
-		expect(calls.some((c) => c.method === "createDocWithMarkdown")).toBe(true);
+		expect(calls.some((c) => c.method === "createDocByParent")).toBe(true);
 	});
 
 	it("exact stop: uniform duplicate for multi-row, all rows + per-row markdown spills", async () => {
@@ -199,8 +200,8 @@ describe("title guard", () => {
 		});
 		const r = await execute({ ...base, confirmNew: true });
 		expect(r.status).toBe("ok");
-		// Only verified-create's read-back runs — no guard leg (exact or near)
-		// fires behind confirmNew.
+		// Only the create flow's blocks-row visibility poll runs — no guard
+		// leg (exact or near) fires behind confirmNew.
 		const guardQueries = calls.filter(
 			(c) => c.method === "query" && statementKind(String(c.args)) === "guard",
 		);

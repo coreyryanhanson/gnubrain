@@ -10,6 +10,8 @@ import {
 	SiYuanTimeoutError,
 } from "siyuan-kernel-primitives";
 import {
+	MOVE_DOC,
+	MOVE_DOC_ROOTS,
 	REPLACE_DOC,
 	StubConfig,
 	editBase,
@@ -17,7 +19,6 @@ import {
 	expectUnverified,
 	replaceParams,
 	setup,
-	walkBlock,
 } from "./writeHarness.js";
 
 // Network drop between a landed write and its post-write verification
@@ -172,22 +173,8 @@ describe("transport failure on the mutation call itself", () => {
 			name: "move: timeout on moveBlock",
 			config: {
 				blockRows: [{ id: "p1", content: "mover" }],
-				childrenFor: {
-					"d-doc": [
-						walkBlock("h1", "h", "h1", "A"),
-						walkBlock("p1", "l", "u", "mover"),
-						walkBlock("p2", "p", "", "stay"),
-					],
-					h1: [walkBlock("p1", "l", "u", "mover")],
-					"d-other": [walkBlock("oh1", "h", "h1", "Dest")],
-				},
-				docRoots: {
-					"d-doc": {
-						content: "Docker Networking",
-						hpath: "/Docker Networking",
-					},
-					"d-other": { content: "Other doc", hpath: "/Other doc" },
-				},
+				childrenFor: JSON.parse(JSON.stringify(MOVE_DOC)),
+				docRoots: MOVE_DOC_ROOTS,
 				onMove: () => {
 					throw new SiYuanTimeoutError(30_000);
 				},
@@ -204,13 +191,8 @@ describe("transport failure on the mutation call itself", () => {
 		{
 			name: "doc move: timeout on moveDocsByID",
 			config: {
-				childrenFor: { "d-doc": [walkBlock("h1", "h", "h1", "A")] },
-				docRoots: {
-					"d-doc": {
-						content: "Docker Networking",
-						hpath: "/Docker Networking",
-					},
-				},
+				childrenFor: { "d-doc": MOVE_DOC["d-doc"] },
+				docRoots: MOVE_DOC_ROOTS,
 				onMove: () => {
 					throw new SiYuanTimeoutError(30_000);
 				},

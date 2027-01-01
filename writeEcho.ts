@@ -7,6 +7,7 @@
 import {
 	backlinkCheck,
 	blockContents,
+	causeOf,
 	headingRows,
 	rootEcho,
 	walkBlockTree,
@@ -21,16 +22,22 @@ import type { DocTarget, WriteFlowBase } from "./writeTarget.js";
  * the kernel's own error) is already correct without the outline, so a
  * dropped re-read must not mask it — unwrapped, the echo's transport throw
  * would escape the flow's per-arm mapping and runKbCall would reclassify a
- * kernel-answered call as "SiYuan unreachable". Success-path echoes
- * (finishWrite) stay loud on purpose: a dropped verification read must read
- * as unverified, never as success. */
+ * kernel-answered call as "SiYuan unreachable". Auth/rate-limit failures
+ * still ride the `authEvent` marker so the gate's breaker/cooldown
+ * accounting sees them. Success-path echoes (finishWrite) stay loud on
+ * purpose: a dropped verification read must read as unverified, never as
+ * success. */
 export async function errorTail(
 	input: WriteFlowBase,
 	doc: DocTarget,
 ): Promise<Record<string, unknown>> {
 	try {
 		return await echoTail(input, doc);
-	} catch {
+	} catch (err) {
+		const cause = causeOf(err);
+		if (cause?.kind === "auth" || cause?.kind === "rate-limit") {
+			return { authEvent: cause };
+		}
 		return {};
 	}
 }
@@ -142,10 +149,9 @@ export function deletedBlocksTail(
 
 /** The delete receipt's orphan-ref evidence — the backlink-check read
  * and the "N doc(s) with orphaned refs" clause every delete-shaped
- * receipt words. The id set is the caller's (the doc's
- * pre-delete walk, the deleted block, the section's judged closure); the
- * read runs post-mutation only — arms that cannot state a trustworthy
- * deleted set must not call this. */
+ * receipt words. The id set is the caller's (the doc's pre-delete walk,
+ * the block/section's judged closure); the read runs post-mutation only —
+ * arms that cannot state a trustworthy deleted set must not call this. */
 export async function orphanedRefs(
 	kernel: WriteKernelClient,
 	ids: string[],

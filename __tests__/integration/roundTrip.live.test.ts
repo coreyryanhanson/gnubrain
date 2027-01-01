@@ -18,7 +18,6 @@ import { registerWriteToolAndToolset } from "../../write.js";
 import { createWriteGrantState } from "../../writeConfirm.js";
 import { type SessionValidation } from "../../validation.js";
 import {
-	BASE_URL,
 	INTEGRATION,
 	LIVE_TIMEOUT,
 	TOKEN,
@@ -78,25 +77,12 @@ describe.skipIf(!INTEGRATION || TOKEN === "")("body round-trip", () => {
 	}
 
 	/** Set doc-root IAL attrs — the state the UI's YAML frontmatter editing
-	 * lands at (doc-level tags/custom-* ride IAL into the index). Raw fetch:
-	 * the typed client deliberately keeps the attr surface out. */
+	 * lands at (doc-level tags/custom-* ride IAL into the index). */
 	async function setDocAttrs(
 		id: string,
 		attrs: Record<string, string>,
 	): Promise<void> {
-		const res = await fetch(`${BASE_URL}/api/attr/setBlockAttrs`, {
-			method: "POST",
-			headers: {
-				Authorization: `Token ${TOKEN}`,
-				"Content-Type": "application/json",
-			},
-			body: JSON.stringify({ id, attrs }),
-		});
-		expect(res.ok).toBe(true);
-		// HTTP 200 can still carry a kernel-level failure (code != 0) — a
-		// silently failed seed would make the absence asserts vacuous.
-		const body = (await res.json()) as { code?: number };
-		expect(body.code).toBe(0);
+		await client.setBlockAttrs(id, attrs);
 	}
 
 	it(

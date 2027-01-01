@@ -81,7 +81,7 @@ Do your own backups of the notebooks you expose to the agent.
 
 ### 1. SiYuan
 
-Install SiYuan 3.8.8 ([downloads](https://github.com/siyuan-note/siyuan/releases):
+Install SiYuan 3.9.1 ([downloads](https://github.com/siyuan-note/siyuan/releases):
 desktop app or self-hosted) and open or create the notebook you want to expose.
 Then, in SiYuan:
 
@@ -198,7 +198,7 @@ GNUbrain is the top of a three-layer stack, each an independent repo:
 | 3 | `gnubrain` | The four kb tools, `/kb`, write flows, session state, spill and envelope shaping |
 
 Anything whose correctness depends on the kernel version lives in layer 2 and is
-falsified against a real 3.8.8 kernel by that repo's own suites. This repo owns
+falsified against a real 3.9.1 kernel by that repo's own suites. This repo owns
 tool-surface policy: approval gates, scopes, breaker and cooldown, result
 shaping.
 
@@ -218,7 +218,7 @@ npm run typecheck
 npm run lint
 ```
 
-The live integration suite runs against a real SiYuan 3.8.8 kernel and is never
+The live integration suite runs against a real SiYuan 3.9.1 kernel and is never
 part of CI. Point it at a kernel you can safely mutate:
 
 ```sh

@@ -98,6 +98,39 @@ export async function awaitIndexed(
 	);
 }
 
+/** Poll a notebook's document-capabilities index state via the typed
+ * getNotebookConf read. `missing` and `building` are transient; `error`
+ * fails fast. */
+export async function waitNotebookReady(
+	client: SiYuanKernelClient,
+	notebookId: string,
+	timeoutMs = 10_000,
+): Promise<void> {
+	await pollUntil(
+		`notebook ${notebookId} reaching indexState ready`,
+		async () => {
+			const conf = await client.getNotebookConf(notebookId);
+			if (conf.documentCapabilities === undefined) {
+				throw new Error(
+					`getNotebookConf(${notebookId}) returned no documentCapabilities — the readiness probe requires an admin (API-token) credential`,
+				);
+			}
+			const state = conf.documentCapabilities.indexState;
+			if (state === "ready") return true;
+			if (state === "error") {
+				throw new Error(
+					`notebook ${notebookId} index failed (indexState=error)`,
+				);
+			}
+			if (state === "missing" || state === "building") return false;
+			throw new Error(
+				`notebook ${notebookId} reported unexpected indexState '${String(state)}'`,
+			);
+		},
+		timeoutMs,
+	);
+}
+
 /** Mint a fixture doc (path includes the leading `/`) and wait for the
  * blocks index — the shape every fixture case starts from. */
 export async function mintDoc(
@@ -303,6 +336,8 @@ export async function setupFixtures(): Promise<IntegrationFixtures> {
 	const fixtureB = await client.createNotebook(`gnubrain-it-b-${stamp}`);
 	await client.openNotebook(fixtureA.id);
 	await client.openNotebook(fixtureB.id);
+	await waitNotebookReady(client, fixtureA.id);
+	await waitNotebookReady(client, fixtureB.id);
 
 	const settings = buildFixtureSettings(fixtureA.id, fixtureB.id);
 

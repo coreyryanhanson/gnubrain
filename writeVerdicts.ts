@@ -6,8 +6,8 @@
 // typecheck once, wherever that sentence lives, instead of diverging
 // across every flow; the trailing never-check is the catch), the anchor
 // echoes. The batched kernel route's shared doctrine — the refusal note,
-// the repair leads, the survivor/nothing-deleted skeletons, the
-// post-walk-truncated receipt — lives in writeBatchedVerdicts (keyed on
+// the repair-first caveat and lead, the survivor/nothing-deleted envelopes,
+// the post-walk-truncated receipt — lives in writeBatchedVerdicts (keyed on
 // the route, not on a verdict union). The one frame shared across flows
 // — the pre-judgment failure ladder (mutationFailureEnvelope) — lives in
 // writeLadder beside its flow-side bindings: it is the one async piece
@@ -15,9 +15,9 @@
 // synchronous. Each flow composes its own mode's envelope frames from
 // these pieces (frames need the flow's echo tail, doc, and verdict
 // keys). Worded elsewhere:
-// headingInWalk (writeTarget), mintTitleMessage (writeGuard, shared by
-// the tool-surface pre-flight and the primitives' `mint-title` arm), and
-// the fresh-content refusal envelope (writeFresh, over the internal
+// headingInWalk (writeTarget), titlePolicyMessage (writeGuard, shared by
+// the tool-surface preflight and writeCreate's `mint-title` verdict arm),
+// and the fresh-content refusal envelope (writeFresh, over the internal
 // guards' carried evidence).
 // Tool-side policy refusals (grant, breaker, 429 cooldown) never cross
 // the boundary and keep their existing homes.
@@ -26,12 +26,10 @@ import {
 	PINNED_SIYUAN_VERSION,
 	type AppendAnchor,
 	type BlockInDocResult,
+	type KernelCause,
 	type MoveAnchor,
 } from "siyuan-kernel-primitives";
-import type {
-	InsertUnlandedVerdict,
-	VerificationCause,
-} from "siyuan-kernel-primitives/write";
+import type { InsertUnlandedVerdict } from "siyuan-kernel-primitives/write";
 import {
 	errorEnvelope,
 	versionRefusalEnvelope,
@@ -72,7 +70,8 @@ export type VerdictKey =
 	| { anchor: string }
 	| { blockId: string }
 	| { docId: string }
-	| { headingId: string };
+	| { headingId: string }
+	| { mintedId: string };
 
 /** The shared tail of the landing-unconfirmed sentences (insert's
  * `insertLandedRefusal`, move's `moveLandedRefusal`): the verification
@@ -84,13 +83,17 @@ export const landedUnconfirmedClause =
 /** The transport-unverified sentence — tool-surface wording for the one
  * hazard the verified flows share: the mutation's kernel call failed at
  * the transport layer, so the write may already be applied and a blind
- * retry duplicates it. */
-export function transportUnverifiedMessage(detail: string): string {
+ * retry duplicates it. A flow with no doc target (create) supplies its
+ * own recovery clause; the default re-checks the outline. */
+export function transportUnverifiedMessage(
+	detail: string,
+	recovery = retryBlindlyClause(),
+): string {
 	return (
 		`the write's outcome is unverified: the kernel call failed at the ` +
 		`transport layer (${detail}) — ` +
 		`the request may have been delivered and the write may already be ` +
-		`applied; do NOT retry blindly — ${retryBlindlyClause()}`
+		`applied; do NOT retry blindly — ${recovery}`
 	);
 }
 
@@ -121,11 +124,11 @@ export function postWriteAssemblyFailedMessage(detail: string): string {
 }
 
 /** The auth/lock twin of verificationReadsFailedMessage: the verification
- * read itself failed on an auth event (a 401/403 or the kernel's per-IP
- * 429 lock). The primitives classify these instead of rethrowing because
- * the mutation has already acked — so the wording must keep the
- * may-already-be-applied fact the raw rethrow erased, and add the lock
- * fact: every authed call re-arms the lock, so the wait comes first. The
+ * read itself failed on an auth event (a 401/403 or the API-token bucket's
+ * 429 lock for this IP). The primitives classify these instead of
+ * rethrowing because the mutation has already acked — so the wording must
+ * keep the may-already-be-applied fact the raw rethrow erased, and add the
+ * lock fact: every authed call re-arms the lock, so the wait comes first. The
  * marker type/guard live in envelope.ts beside `partialApplyState`, the
  * other gate-read result marker. */
 function verificationAuthEventMessage(
@@ -135,7 +138,7 @@ function verificationAuthEventMessage(
 	const lead =
 		cause.kind === "auth"
 			? "SiYuan rejected the write's verification read (auth failure)"
-			: "the kernel's per-IP auth lock refused the write's verification read (HTTP 429)";
+			: "the kernel's API-token auth lock refused the write's verification read (HTTP 429)";
 	return (
 		`${lead}: ${detail} — the write call returned success, so it may ` +
 		`already be applied; do NOT retry now (every authed call re-arms the ` +
@@ -150,7 +153,7 @@ function verificationAuthEventMessage(
  * session's breaker accounting consumes. `extra` carries the caller's
  * verdict keys and kb. */
 export function verificationFailedEnvelope(
-	cause: VerificationCause,
+	cause: KernelCause,
 	detail: string,
 	extra: Record<string, unknown>,
 ): Envelope {
@@ -263,15 +266,34 @@ export const moveWalkTruncatedMessage = walkIncompleteFrame(
 	RESTRUCTURE_OR_EDIT_INSTEAD,
 );
 
-/** The foreign-walk refusal sentence — both move routes' walk-provenance
- * arm: the held walk resolved to a root other than the doc it was served
- * for. */
+/** The foreign-walk refusal sentence — the move routes' and insert's
+ * walk-provenance arm: the held walk resolved to a root other than the doc
+ * it was served for. */
 export function foreignWalkMessage(
-	role: "source" | "destination",
+	role: "source" | "destination" | "pre-write",
 	doc: { title: string; rootId: string },
 	resolvedRootId: string,
 ): string {
 	return `the ${role} walk is not doc '${doc.title}' (${doc.rootId}) — it resolved to root '${resolvedRootId}' — ${STALE_TARGET_GUIDANCE}`;
+}
+
+/** The insert's anchor-membership refusal sentence: the anchor target is
+ * not a block of the complete pre-write walk. */
+export function insertAnchorAbsentMessage(
+	anchorId: string,
+	doc: { title: string; rootId: string },
+): string {
+	return `the insert anchor '${anchorId}' is not in the pre-write walk of doc '${doc.title}' (${doc.rootId}) — ${STALE_TARGET_GUIDANCE}`;
+}
+
+/** The doc scoping refusal sentence — the doc-row gate names no doc of the
+ * claimed KB for the id (missing, a block id, or another notebook's doc). */
+export function docNotInSourceMessage(
+	docId: string,
+	kbName: string,
+	role: "doc" | "destination doc" = "doc",
+): string {
+	return `${role} '${docId}' is not a doc of KB '${kbName}' — the blocks index names no row for it — ${STALE_TARGET_GUIDANCE}`;
 }
 
 export const replaceSectionWalkTruncatedMessage = walkIncompleteFrame(

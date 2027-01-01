@@ -1,7 +1,7 @@
 // writePrepare tests — the ordered kernel-free ladder of the kb_write
-// entry: shape/mint/drift refusals precede the grant dialog, and the
-// grant precedes the probe gate — executed through the registered
-// kb_write tool via the shared harness.
+// entry: shape/title-preflight/drift refusals precede the grant dialog,
+// and the grant precedes the probe gate — executed through the
+// registered kb_write tool via the shared harness.
 
 import { describe, expect, it, vi } from "vitest";
 import { SiYuanNetworkError } from "siyuan-kernel-primitives";
@@ -50,7 +50,7 @@ describe("static drift refusal precedes the grant dialog", () => {
 });
 
 describe("kernel-free shape legs precede the grant dialog", () => {
-	it("a mint-title refusal opens no dialog and fires zero kernel calls", async () => {
+	it("a title-preflight refusal opens no dialog and fires zero kernel calls", async () => {
 		const { execute, grantCalls, calls } = setup();
 		const r = await execute({ ...base, topic: "   " });
 		expect(r.status).toBe("refused");

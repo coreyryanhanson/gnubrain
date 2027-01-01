@@ -9,11 +9,11 @@ import { BaseSequencer } from "vitest/node";
 import type { TestSpecification } from "vitest/node";
 
 // Execution order for the live integration suite (endsWith match on the
-// file name). No case here arms the kernel's per-IP lock: the throttle
-// schedule pin — and its one lock-arming case — live in the primitives'
-// live suite (throttle.live, strictly last there). The order below is
-// convention (cheapest falsifier first, pi children last). Exported for
-// the completeness guard (integrationOrder.test.ts).
+// file name). No case here arms the kernel's api-token auth lock for this
+// IP: the throttle schedule pin — and its one lock-arming case — live in
+// the primitives' live suite (throttle.live, strictly last there). The order
+// below is convention (cheapest falsifier first, pi children last).
+// Exported for the completeness guard (integrationOrder.test.ts).
 export const INTEGRATION_ORDER = [
 	"harness.live.test.ts", // self-check + cheapest falsifier first
 	"headlessKb.live.test.ts", // pi -p child process, needs the kernel

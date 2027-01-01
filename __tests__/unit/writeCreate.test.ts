@@ -1,21 +1,19 @@
 // writeCreate tests — guard-stop draft staging (stagedPath byte-equality,
-// retry message, no staging for file bodies / non-guard stops) and
-// verified-create (by-ID asserts, nested parent read-back, stale-parent and
-// ground-truth fail-loud) — executed through the registered kb_write tool
-// via the shared harness.
+// retry message, no staging for file bodies / non-guard stops) and the
+// ID-addressed verified-create (plain title, explicit null parentID, the
+// structured failure classifier's arms, and the post-commit wording) —
+// executed through the registered kb_write tool via the shared harness.
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
 	SiYuanApiError,
 	SiYuanNetworkError,
 	SiYuanTimeoutError,
 } from "siyuan-kernel-primitives";
 import { statementKind } from "siyuan-kernel-primitives/testing";
-import { CircuitBreaker } from "../../breaker.js";
-import { validation } from "./fixtures.js";
 import {
 	servedHash,
 	type StubConfig,
@@ -26,18 +24,18 @@ import {
 	storedContentStub,
 } from "./writeHarness.js";
 
-describe("guard-stop staging", () => {
-	const duplicateConfig: StubConfig = {
-		exactRows: [
-			{
-				id: "d1",
-				root_id: "d1",
-				content: "Docker Networking",
-				updated: "20260101120000",
-			},
-		],
-	};
+const duplicateConfig: StubConfig = {
+	exactRows: [
+		{
+			id: "d1",
+			root_id: "d1",
+			content: "Docker Networking",
+			updated: "20260101120000",
+		},
+	],
+};
 
+describe("guard-stop staging", () => {
 	it("inline body: stagedPath byte-equal, retry message names markdownFile", async () => {
 		const { execute } = setup({ config: duplicateConfig });
 		const r = await execute({ ...base, markdown: "the draft body" });
@@ -163,7 +161,7 @@ describe("guard-stop staging", () => {
 		expect(stop.status).toBe("duplicate");
 		// The user edits the block after the stop served it — the change
 		// lands in the live tree the precondition re-reads (and in the
-		// index's stored map, which now lags behind it).
+		// index's stored map, which lags behind it).
 		stored.p1 = "concurrently rewritten";
 		const treeP1 = harness.childrenFor["d-doc"]?.find(
 			(r) => (r as { id?: string }).id === "p1",
@@ -226,143 +224,363 @@ describe("mode-target shape (create leg)", () => {
 });
 
 describe("verified-create", () => {
-	const createdRow = {
-		id: "d-new",
-		root_id: "d-new",
-		content: "Docker Networking",
-		hpath: "/Docker Networking",
-		updated: "20260101120000",
-	};
+	function mintOf(calls: { method: string; args: unknown }[]) {
+		const call = calls.find((c) => c.method === "createDocByParent");
+		expect(call).toBeDefined();
+		return call!.args as {
+			notebook: string;
+			parentID: string | null;
+			id: string;
+			title: { format: "plain"; text: string };
+			markdown: string;
+		};
+	}
 
-	it("top-level create: submission path, by-ID assert, stored-shape echo", async () => {
+	function rootEchoCalls(calls: { method: string; args: unknown }[]) {
+		return calls.filter(
+			(c) =>
+				c.method === "query" && statementKind(String(c.args)) === "root-echo",
+		);
+	}
+
+	type CreatedResponse = Awaited<
+		ReturnType<ReturnType<typeof setup>["client"]["createDocByParent"]>
+	>;
+
+	function mutateCreated(
+		harness: ReturnType<typeof setup>,
+		mutate: (good: CreatedResponse) => CreatedResponse,
+	) {
+		const orig = harness.client.createDocByParent.bind(harness.client);
+		harness.client.createDocByParent = async (params) =>
+			mutate(await orig(params));
+	}
+
+	function structuredError(
+		msg: string,
+		data: {
+			reason: string;
+			commitState: "none" | "committed" | "unknown";
+			id?: string;
+			stage: string;
+			completed: string[];
+		},
+	) {
+		return new SiYuanApiError(200, -1, msg, data);
+	}
+
+	it("top-level create: trims the title, sends explicit null parentID and a minted id, echoes the response", async () => {
 		const { execute, calls } = setup({
-			config: {
-				createdRows: [createdRow],
-				// The minted doc's post-create walk serves the outline echo.
-				fallbackChildren: DEFAULT_CHILDREN,
-			},
+			config: { fallbackChildren: DEFAULT_CHILDREN },
 		});
 		const r = await execute({ ...base, topic: " Docker Networking " });
 		expect(r.status).toBe("ok");
-		const create = calls.find((c) => c.method === "createDocWithMarkdown");
-		// Trim is the only lossless transform; top-level path is /<title>.
-		expect(create?.args).toEqual({
+		const create = mintOf(calls);
+		expect(create).toMatchObject({
 			notebook: "nb-r",
-			path: "/Docker Networking",
+			parentID: null,
+			title: { format: "plain", text: "Docker Networking" },
 			markdown: "some body",
 		});
-		// Echo carries root docId, stored title, real hpath, fresh outline.
-		expect(r.docId).toBe("d-new");
+		expect(create.id).toMatch(/^\d{14}-[a-z0-9]{7}$/);
+		// Echo carries docId, stored title, real hpath, fresh outline.
+		expect(r.docId).toBe(create.id);
 		expect(r.title).toBe("Docker Networking");
 		expect(r.hpath).toBe("/Docker Networking");
 		expect(r.outline).toContain("# Heading → h1");
 	});
 
-	it("child row missing after create → fail-loud after the bounded re-reads", async () => {
-		const { execute, client } = setup({ config: { createdRows: [] } });
-		let verifiedReads = 0;
-		const baseQuery = client.query.bind(client);
-		client.query = async (stmt: string) => {
-			if (statementKind(stmt) === "verified-root") {
-				verifiedReads += 1;
-				return [];
-			}
-			return baseQuery(stmt);
-		};
+	it("nested create: parent addressed by ID, response displayPath echoed", async () => {
+		const { execute, calls } = setup({
+			config: {
+				docRoots: { d1: { content: "Parent", hpath: "/Parent" } },
+			},
+		});
+		const r = await execute({ ...base, topic: "Child", parentId: "d1" });
+		expect(r.status).toBe("ok");
+		expect(mintOf(calls).parentID).toBe("d1");
+		expect(r.hpath).toBe("/Parent/Child");
+	});
+
+	it("blocks row absent through the poll window → index-unconfirmed carrying the confirmed docId", async () => {
+		const { execute, calls } = setup({ config: { createdRows: [] } });
 		const r = await execute({ ...base });
 		expect(r.status).toBe("error");
-		expect(r.message).toContain("verified-create failed");
-		// 1 initial read + 5 backoff re-reads, then fail-loud — never a retry
-		// of the create itself.
-		expect(verifiedReads).toBe(6);
+		expect(r.message).toContain("SQL-index visibility is unconfirmed");
+		expect(r.message).toContain("use docId");
+		// The create itself is never retried after the mint.
+		expect(calls.filter((c) => c.method === "createDocByParent")).toHaveLength(
+			1,
+		);
+		expect(r.docId).toMatch(/^\d{14}-[a-z0-9]{7}$/);
+		expect(r.title).toBe("Docker Networking");
+		expect(r.hpath).toBe("/Docker Networking");
 	});
 
 	it("index lag: blocks row not queryable on the first read appears on a backoff re-read → ok", async () => {
 		const { execute, client } = setup();
 		const baseQuery = client.query.bind(client);
-		let verifiedReads = 0;
+		let firstRead = true;
 		client.query = async (stmt: string) => {
-			// The verified-create assert is the only read on the returned id;
-			// the guard legs are LIKE reads on the guard head.
-			if (statementKind(stmt) === "verified-root") {
-				verifiedReads += 1;
-				if (verifiedReads === 1) return [];
+			if (statementKind(stmt) === "root-echo" && firstRead) {
+				firstRead = false;
+				return [];
 			}
 			return baseQuery(stmt);
 		};
 		const r = await execute({ ...base });
 		expect(r.status).toBe("ok");
-		expect(verifiedReads).toBe(2);
 	});
 
-	it("nested create: parent hpath read-back + parentID sent", async () => {
-		const { execute, calls } = setup({
-			config: {
-				docRoots: { d1: { content: "Parent", hpath: "/Parent" } },
-				parentRows: [{ id: "d1", hpath: "/Parent", content: "Parent" }],
-				createdRows: [
-					{ ...createdRow, content: "Child", hpath: "/Parent/Child" },
-				],
-			},
-		});
-		const r = await execute({ ...base, topic: "Child", parentId: "d1" });
-		expect(r.status).toBe("ok");
-		const create = calls.find((c) => c.method === "createDocWithMarkdown");
-		expect(create?.args).toEqual({
-			notebook: "nb-r",
-			path: "/Parent/Child",
-			markdown: "some body",
-			parentID: "d1",
-		});
-	});
+	it.each([
+		["parentUnavailable", /parentUnavailable.*re-address/],
+		["planChanged", /planChanged.*retry/],
+		["documentIDConflict", /documentIDConflict.*fresh ID/],
+		["indexUnavailable", /indexUnavailable.*index is ready/],
+	] as const)(
+		"create-refused %s: wording, reason/stage payload, no index poll",
+		async (reason, pattern) => {
+			const { execute, calls } = setup({
+				config: {
+					onCreate: () => {
+						throw structuredError("kernel msg", {
+							reason,
+							commitState: "none",
+							stage: "validate",
+							completed: [],
+						});
+					},
+				},
+			});
+			const r = await execute({ ...base });
+			expect(r.status).toBe("error");
+			expect(r.message).toMatch(pattern);
+			expect(r.reason).toBe(reason);
+			expect(r.stage).toBe("validate");
+			expect(rootEchoCalls(calls)).toHaveLength(0);
+		},
+	);
 
-	it("stale parent (deleted between read-back and create) fails loud", async () => {
-		const config: StubConfig = {
-			parentRows: [{ id: "d1", hpath: "/Parent", content: "Parent" }],
-			createdRows: [
-				{ ...createdRow, content: "Child", hpath: "/Parent/Child" },
-			],
-		};
-		// The kernel silently mints a ghost intermediate; the parent re-read
-		// no longer resolves the moment the create lands.
-		config.onCreate = () => {
-			config.parentRows = [];
-		};
-		const { execute } = setup({ config });
-		const r = await execute({ ...base, topic: "Child", parentId: "d1" });
-		expect(r.status).toBe("error");
-		expect(r.message).toContain("ghost intermediate");
-	});
+	it.each([
+		["invalidTitle", "title has invalid characters"],
+		["unsupportedTitleFormat", "unsupported title format"],
+	] as const)(
+		"create-refused %s: title constraints with the kernel message",
+		async (reason, kernelMsg) => {
+			const { execute } = setup({
+				config: {
+					onCreate: () => {
+						throw structuredError(kernelMsg, {
+							reason,
+							commitState: "none",
+							stage: "validate",
+							completed: [],
+						});
+					},
+				},
+			});
+			const r = await execute({ ...base });
+			expect(r.status).toBe("error");
+			expect(r.message).toContain(reason);
+			expect(r.message).toContain(kernelMsg);
+			expect(r.message).toContain("rephrase the title");
+		},
+	);
 
-	it("child hpath mismatch against ground truth fails loud", async () => {
-		// The live tree keeps the kernel's normalized title ("child"), the
-		// SQL index the stored one — the ground-truth assert rides the live
-		// tree and must catch the divergence; the pre-seeded d-new wins over
-		// the stub's mint registration.
+	it("create-refused writeFailed keeps the kernel message and states nothing was written", async () => {
 		const { execute } = setup({
 			config: {
-				docRoots: {
-					d1: { content: "Parent", hpath: "/Parent" },
-					"d-new": { content: "child", hpath: "/Parent/child" },
+				onCreate: () => {
+					throw structuredError("source write failed: disk full", {
+						reason: "writeFailed",
+						commitState: "none",
+						stage: "validate",
+						completed: [],
+					});
 				},
-				parentRows: [{ id: "d1", hpath: "/Parent", content: "Parent" }],
-				createdRows: [
-					{ ...createdRow, content: "Child", hpath: "/Parent/Child" },
-				],
 			},
 		});
-		const r = await execute({ ...base, topic: "Child", parentId: "d1" });
+		const r = await execute({ ...base });
 		expect(r.status).toBe("error");
-		expect(r.message).toContain("ground truth");
+		expect(r.message).toBe(
+			"create refused (writeFailed): source write failed: disk full — nothing was written",
+		);
+		expect(r.reason).toBe("writeFailed");
+		expect(r.stage).toBe("validate");
 	});
 
-	it("stale/foreign parentId refuses before any create", async () => {
-		const { execute, calls } = setup({ config: { parentRows: [] } });
-		const r = await execute({ ...base, topic: "Child", parentId: "d1" });
+	it("an empty kernel message renders a fallback detail instead of a dangling clause", async () => {
+		const { execute } = setup({
+			config: {
+				onCreate: () => {
+					throw structuredError("", {
+						reason: "invalidTitle",
+						commitState: "none",
+						stage: "validate",
+						completed: [],
+					});
+				},
+			},
+		});
+		const r = await execute({ ...base });
 		expect(r.status).toBe("error");
-		expect(r.message).toContain("stale or foreign target");
-		expect(calls.some((c) => c.method === "createDocWithMarkdown")).toBe(false);
+		expect(r.message).toContain("the kernel reported no detail");
+		expect(r.message).not.toContain("— —");
 	});
+
+	it("create-committed carries the kernel-confirmed docId and stage/completed, never re-creates", async () => {
+		const { execute, calls } = setup({
+			config: {
+				onCreate: () => {
+					throw structuredError("template render failed", {
+						reason: "writeFailed",
+						commitState: "committed",
+						id: "d-kernel",
+						stage: "source",
+						completed: ["source"],
+					});
+				},
+			},
+		});
+		const r = await execute({ ...base });
+		expect(r.status).toBe("error");
+		expect(r.message).toContain("do NOT re-create");
+		expect(r.message).toContain("d-kernel");
+		expect(r.message).toContain("template render failed");
+		expect(r.docId).toBe("d-kernel");
+		expect(r.reason).toBe("writeFailed");
+		expect(r.stage).toBe("source");
+		expect(r.completed).toEqual(["source"]);
+		expect(rootEchoCalls(calls)).toHaveLength(0);
+	});
+
+	it("create-unknown carries the mintedId and stage/completed, never blind-retries", async () => {
+		const { execute, calls } = setup({
+			config: {
+				onCreate: () => {
+					throw structuredError("partial source write", {
+						reason: "writeFailed",
+						commitState: "unknown",
+						stage: "source",
+						completed: [],
+					});
+				},
+			},
+		});
+		const r = await execute({ ...base });
+		const mint = mintOf(calls);
+		expect(r.status).toBe("error");
+		expect(r.verificationFailed).toBe(true);
+		expect(r.message).toContain("do NOT retry blindly");
+		expect(r.message).toContain("partial source write");
+		expect(r.message).toContain(mint.id);
+		expect(r.mintedId).toBe(mint.id);
+		expect(r.reason).toBe("writeFailed");
+		expect(r.stage).toBe("source");
+		expect(r.completed).toEqual([]);
+		expect(rootEchoCalls(calls)).toHaveLength(0);
+	});
+
+	it.each(["committed", "unknown"] as const)(
+		"malformed %s evidence renders fallback labels with raw null/empty evidence",
+		async (commitState) => {
+			const { execute } = setup({
+				config: {
+					onCreate: () => {
+						throw new SiYuanApiError(200, -1, "template render failed", {
+							reason: "unrecognized",
+							commitState,
+							id: "d-kernel",
+							stage: 123,
+							completed: "source",
+						});
+					},
+				},
+			});
+			const r = await execute({ ...base });
+			expect(r.status).toBe("error");
+			expect(r.message).toContain("an unrecognized reason");
+			expect(r.message).toContain("an unreported stage");
+			expect(r.message).toContain("completed: none");
+			expect(r.message).toContain("do NOT");
+			expect(r.reason).toBeNull();
+			expect(r.stage).toBeNull();
+			expect(r.completed).toEqual([]);
+		},
+	);
+
+	const mismatchCases: {
+		name: string;
+		mutate: (good: CreatedResponse) => CreatedResponse;
+		field: string;
+		actualId: string | null | undefined;
+		contains: string[];
+		missing: string[];
+	}[] = [
+		{
+			name: "document.id mismatch reports both ids",
+			mutate: (good) => ({
+				...good,
+				id: "d-other",
+				document: { ...good.document, id: "d-other" },
+			}),
+			field: "document.id",
+			actualId: "d-other",
+			contains: ["check both ids", "d-other"],
+			missing: [],
+		},
+		{
+			name: "document.id missing keeps the minted docId",
+			mutate: (good) => ({
+				...good,
+				document: { ...good.document, id: undefined as unknown as string },
+			}),
+			field: "document.id",
+			actualId: null,
+			contains: ["document.id is missing", "recover by docId"],
+			missing: ["check both ids"],
+		},
+		{
+			name: "data.id mismatch reports document.id matched",
+			mutate: (good) => ({ ...good, id: "d-other" }),
+			field: "data.id",
+			actualId: "d-other",
+			contains: ["document.id matched", "recover by docId"],
+			missing: ["check both ids"],
+		},
+		{
+			name: "shape failure words malformed, not id mismatch",
+			mutate: (good) => ({
+				...good,
+				document: {
+					...good.document,
+					displayPath: undefined as unknown as string,
+				},
+			}),
+			field: "displayPath",
+			actualId: undefined,
+			contains: ["malformed response", "recover by docId"],
+			missing: ["does not match"],
+		},
+	];
+
+	it.each(mismatchCases)(
+		"document-mismatch: $name",
+		async ({ mutate, field, actualId, contains, missing }) => {
+			const harness = setup();
+			mutateCreated(harness, mutate);
+			const r = await harness.execute({ ...base });
+			const mint = mintOf(harness.calls);
+			expect(r.status).toBe("error");
+			expect(r.message).toContain("do NOT re-create");
+			expect(r.docId).toBe(mint.id);
+			expect(r.field).toBe(field);
+			expect(r.actualId).toBe(actualId);
+			expect(r.message).toContain(mint.id);
+			for (const text of contains) expect(r.message).toContain(text);
+			for (const text of missing) expect(r.message).not.toContain(text);
+		},
+	);
 });
 
 // near-match enrichment: a genuine API miss on a candidate (vanished doc
@@ -406,40 +624,30 @@ describe("near-match enrichment error handling", () => {
 // A network drop after a successful mint must report verificationFailed,
 // never "unreachable" — the doc exists and a blind retry would duplicate it.
 describe("network drop after a landed create", () => {
-	it("verified-create reads fail → verificationFailed, not 'unreachable'", async () => {
-		const { execute, calls, client } = setup({
-			config: {
-				createdRows: [
-					{
-						id: "d-new",
-						root_id: "d-new",
-						content: "Docker Networking",
-						hpath: "/Docker Networking",
-						updated: "20260101120000",
-					},
-				],
-			},
-		});
-		const origCreate = client.createDocWithMarkdown.bind(client);
-		client.createDocWithMarkdown = async (params) => {
-			client.query = async () => {
+	it("verification reads fail → verificationFailed with the confirmed docId", async () => {
+		const harness = setup();
+		const orig = harness.client.createDocByParent.bind(harness.client);
+		harness.client.createDocByParent = async (params) => {
+			harness.client.query = async () => {
 				throw new SiYuanNetworkError();
 			};
-			return origCreate(params);
+			return orig(params);
 		};
-		const r = await execute({ ...base, topic: "Docker Networking" });
+		const r = await harness.execute({ ...base, topic: "Docker Networking" });
 		expectUnverified(r);
-		expect(calls.some((c) => c.method === "createDocWithMarkdown")).toBe(true);
+		const mint = harness.calls.find((c) => c.method === "createDocByParent");
+		expect(mint).toBeDefined();
+		expect(r.docId).toBe((mint!.args as { id: string }).id);
 	});
 });
 
 // A transport failure ON the create call itself: the kernel's response
 // never arrived, so the mint may or may not exist — the outcome-unverified
 // verdict, never the retry-inviting "unreachable". One transport case per
-// wording site: the classification (timeout vs fetch reject) is falsified
-// down-repo in the primitives' failure suite.
+// wording site: classification is falsified down-repo in the primitives'
+// failure suite.
 describe("transport failure on the create call itself", () => {
-	it("timeout on createDocWithMarkdown → outcome unverified, no docId", async () => {
+	it("timeout on createDocByParent → outcome unverified carrying mintedId", async () => {
 		const { execute, calls } = setup({
 			config: {
 				onCreate: () => {
@@ -450,58 +658,12 @@ describe("transport failure on the create call itself", () => {
 		const r = await execute({ ...base, topic: "Docker Networking" });
 		expectUnverified(r);
 		expect(r.docId).toBeUndefined();
-		expect(calls.some((c) => c.method === "createDocWithMarkdown")).toBe(true);
-	});
-});
-
-describe("breaker reset (structural contact)", () => {
-	/** The gate's observable is recordSuccess: an op that reached the kernel
-	 * resets the consecutive count exactly once per call, an op-internal
-	 * zero-contact refusal (drift) must not. Contact is observed
-	 * structurally — the op runs against the gate's tracked client, so any
-	 * method invocation marks it and the probe (getVersion) does not. */
-
-	const duplicateConfig: StubConfig = {
-		exactRows: [
-			{
-				id: "d1",
-				root_id: "d1",
-				content: "Docker Networking",
-				updated: "20260101120000",
-			},
-		],
-	};
-
-	it("a duplicate stop that reached the kernel resets the count", async () => {
-		const breaker = new CircuitBreaker();
-		const recordSuccess = vi.spyOn(breaker, "recordSuccess");
-		const { execute } = setup({ breaker, config: duplicateConfig });
-		const r = await execute({ ...base, topic: "Docker Networking" });
-		expect(r.status).toBe("duplicate");
-		expect(recordSuccess).toHaveBeenCalledTimes(1);
-	});
-
-	it("confirmNew bypass resets the count — the mint reached the kernel", async () => {
-		const breaker = new CircuitBreaker();
-		const recordSuccess = vi.spyOn(breaker, "recordSuccess");
-		const { execute } = setup({ breaker });
-		const r = await execute({ ...base, confirmNew: true });
-		expect(r.status).toBe("ok");
-		expect(recordSuccess).toHaveBeenCalledTimes(1);
-	});
-
-	it("a drift refusal invokes no method — count not reset", async () => {
-		const breaker = new CircuitBreaker();
-		const recordSuccess = vi.spyOn(breaker, "recordSuccess");
-		const { execute } = setup({
-			breaker,
-			validation: validation({
-				probe: { verdict: "drift", kernelVersion: "3.8.5" },
-			}),
-		});
-		const r = await execute({ ...base, topic: "Docker Networking" });
-		expect(r.status).toBe("refused");
-		expect(r.message).toContain("3.8.5");
-		expect(recordSuccess).not.toHaveBeenCalled();
+		const mint = calls.find((c) => c.method === "createDocByParent");
+		expect(mint).toBeDefined();
+		expect(r.mintedId).toBe((mint!.args as { id: string }).id);
+		expect(r.message).toContain(
+			`check mintedId '${String(r.mintedId)}' with kb_read or kb_query`,
+		);
+		expect(r.message).not.toContain("re-fetch the outline");
 	});
 });

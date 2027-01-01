@@ -24,6 +24,7 @@ import { finishWrite } from "./writeResult.js";
 import {
 	blockInDocRefusalKind,
 	deleteBlockWalkTruncatedMessage,
+	docNotInSourceMessage,
 } from "./writeVerdicts.js";
 
 // The degraded line — one sentence for every arm that cannot state a
@@ -71,11 +72,18 @@ export async function runDeleteMode(
 	input: WriteFlowInput<"delete">,
 	doc: DocTarget,
 ): Promise<Envelope> {
-	const { kernel, sessionId, name, baselines, params } = input;
+	const { kernel, sessionId, name, boxId, baselines, params } = input;
 	if (params.doc === true) {
 		const outcome = await deleteDocVerified(kernel, input.probe, {
 			docId: doc.rootId,
+			boxId,
 		});
+		if (outcome.kind === "not-in-source") {
+			return refusedEnvelope(docNotInSourceMessage(outcome.docId, name), {
+				kb: name,
+				docId: outcome.docId,
+			});
+		}
 		if (outcome.kind !== "mutated") {
 			// The union has no verification-failed arm: the primitive's
 			// evidence walk runs before the mutation (raw throws), and the
@@ -88,11 +96,21 @@ export async function runDeleteMode(
 				kernel,
 				outcome.preWalk.blocks.map((b) => b.id),
 			);
-			// The same walk set is the receipt: every block the doc lost,
-			// itemized with its content — no outline or root row survives.
+			// The same walk set is the receipt: every block the doc lost that
+			// the pre-delete walk observed, itemized with its content — no
+			// outline or root row survives; a truncated walk qualifies both
+			// the orphan-ref count and the block list below.
+			const truncated = outcome.preWalk.incomplete;
+			const refsClause = truncated
+				? `${refs.clause} (seen prefix only)`
+				: refs.clause;
 			return {
 				status: "ok",
-				message: `deleted doc '${doc.title}' (${doc.rootId}) in KB ${name} — ${refs.clause}`,
+				message:
+					`deleted doc '${doc.title}' (${doc.rootId}) in KB ${name} — ${refsClause}` +
+					(truncated
+						? "; the pre-delete walk hit the document's depth bound, so both the orphan-ref count and this block list cover only the seen prefix"
+						: ""),
 				kb: name,
 				invalidRefs: refs.invalidRefs,
 				...deletedBlocksTail(input.sessionId, outcome.preWalk.blocks),
@@ -103,7 +121,8 @@ export async function runDeleteMode(
 	// The fresh precondition is the primitive's, over the session lookup
 	// (writeFresh.ts; the judged stake derives inside the primitive — see
 	// deleteBlockVerified's `baselineFor`). Doc deletes are exempt:
-	// container-level destruction whose receipt itemizes every lost block.
+	// container-level destruction whose receipt itemizes the observed
+	// closure and qualifies a truncated pre-delete walk.
 	const outcome = await deleteBlockVerified(kernel, input.probe, {
 		blockId,
 		rootId: doc.rootId,
@@ -138,16 +157,20 @@ export async function runDeleteMode(
 				{ kb: name, blockId, ...tail },
 			);
 		}
-		// Orphan-ref evidence is only meaningful once something was deleted.
-		const refs = await orphanedRefs(kernel, [blockId]);
+		// Orphan-ref evidence is only meaningful once something was deleted;
+		// the judged closure is everything the delete removed (target plus
+		// cascade descendants, heading members excluded by the primitive).
+		const deletedIds = outcome.judgedBlocks.map((b) => b.blockId);
+		const refs = await orphanedRefs(kernel, deletedIds);
 		if (verdict.kind === "absence-unconfirmed") {
 			return errorEnvelope(
 				`delete applied but unverified: block '${blockId}' acked deleted, but the verification walk hit the document's depth bound — whether the target is gone could not be confirmed (it may sit past the bound). Do NOT re-run blind; re-fetch the outline (kb_read) and check the block by id first`,
 				{ kb: name, blockId, invalidRefs: refs.invalidRefs, ...tail },
 			);
 		}
-		// The deleted block's stored content rides the judged arm (the
-		// primitive's own membership read) — the receipt is free.
+		// The judged closure rides the verdict — the target's stored
+		// content from the membership read, then the cascade descendants
+		// from the stake walk; the receipt needs no second read.
 		// The heading-delete report: the kernel's delete path is
 		// fold-blind, so a heading-scoped delete removes ONLY the heading and
 		// its section members survive it. The projection runs over the
@@ -168,9 +191,13 @@ export async function runDeleteMode(
 			blockId,
 			invalidRefs: refs.invalidRefs,
 			...(report.ids !== undefined ? { orphanedMembers: report.ids } : {}),
-			...deletedBlocksTail(input.sessionId, [
-				{ id: blockId, content: outcome.content },
-			]),
+			...deletedBlocksTail(
+				input.sessionId,
+				outcome.judgedBlocks.map((b) => ({
+					id: b.blockId,
+					content: b.content,
+				})),
+			),
 			...tail,
 		};
 	});

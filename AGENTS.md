@@ -83,9 +83,10 @@ SIYUAN_INTEGRATION=1 SIYUAN_API_TOKEN=<token> SIYUAN_BASE_URL=<origin> \
 - **Zero model calls.** The extension makes no model/provider calls. The agent
   is the intelligence; SiYuan is the memory.
 - **Never silently wrong.** Kernel results that can lie (silently-rolled-back
-  inserts, silent no-op DML, hpath-as-address) are verified against the live
-  block tree / by-ID asserts, never trusted from the HTTP result. New write
-  modes must verify post-write with `getChildBlocks` walk evidence — the
+  inserts, SQL DML against the derived index, hpath-as-address) are verified
+  against the live block tree / by-ID asserts, never trusted from the HTTP
+  result. New write modes must verify post-write with `getChildBlocks` walk
+  evidence — the
   verify loops themselves live in `siyuan-kernel-primitives/write` and refuse on
   version-coupled grounds (drift, silent rollback); a new write mode composes
   them instead of re-encoding them.
@@ -102,16 +103,17 @@ SIYUAN_INTEGRATION=1 SIYUAN_API_TOKEN=<token> SIYUAN_BASE_URL=<origin> \
   credential; the threat model is model accident, not a hostile agent. All
   guards (parser certification, scoping, write grant) are tool-surface-only.
   Hard isolation = separate SiYuan instances, if ever needed.
-- **Upgrade checklist.** On any SiYuan upgrade: re-run the live suites against
-  the new kernel *before* re-pinning — the pin lives in
-  `siyuan-kernel-primitives` (`version.ts`), its repo falsifies the version-pinned
-  behaviors, and this repo exercises them transitively. A primitives release
-  (new pin, changed statements) takes precedence over any gnubrain release
-  built on it. On this repo's side, re-read the tool-side kernel-fact list
-  under "Version coupling" below — one grep-able list, not a re-derivation.
-  Same re-verify discipline for `node-sql-parser`, `pi-input`, and
-  `pi-tool-masking` (all exact-pinned; re-run their certification/spec/toolset
-  cases).
+- **Upgrade checklist.** On any SiYuan upgrade: stage the pin bump in
+  `siyuan-kernel-primitives` (`version.ts`) on the branch so the exact-match
+  live harness accepts the new kernel, then re-run the live suites against it;
+  a green live run gates merging and releasing the pin. Its repo falsifies the
+  version-pinned behaviors, and this repo exercises them transitively. A
+  primitives release (new pin, changed statements) takes precedence over any
+  gnubrain release built on it. On this repo's side, re-read the tool-side
+  kernel-fact list under "Version coupling" below — one grep-able list, not a
+  re-derivation. Same re-verify discipline for `node-sql-parser`, `pi-input`,
+  and `pi-tool-masking` (all exact-pinned; re-run their
+  certification/spec/toolset cases).
 - **Deployment posture** (not re-derivable from this repo): non-empty SiYuan
   access auth code — never `ACCESS_AUTH_CODE_BYPASS=true`; kernel port bound
   to the VM-facing interface only; one kernel per workspace (dual writers =
@@ -141,7 +143,7 @@ temp HOME for the headless child).
   writes run the per-KB grant gate (after `guardCall`, before
   `gateWriteAttempt`), then `gateWriteAttempt`, then a flow. The gate
   order is pinned (shape → breaker → 429 cooldown → `kb` param → mode/body
-  shape → KB resolution → mint title → cached-verdict drift refusal →
+  shape → KB resolution → title preflight → cached-verdict drift refusal →
   grant) and refuses locally with zero kernel calls before the op runs.
   One deliberate exception: `kb_read`'s `kb: "kbs"` discovery form runs
   after the shape check but ahead of the breaker/cooldown/`kb`-param legs
@@ -163,8 +165,10 @@ temp HOME for the headless child).
   kernel only through the clients the gate passed it — so a flow that
   captured or rebuilt a client would silently stop resetting the
   breaker, and a real call through the raw probe handle would silently
-  skip marking (the probe parameter is declared as the narrow
-  `KernelProbeClient`, so such a call fails typecheck). A
+  skip marking (the probe parameter is narrowed to `ProbeHandle` in
+  `writePrepare.ts` and `ProbeSurface<K>` in `runGatedTool` — origin plus
+  `getVersion`, excluding `KernelProbeClient`'s authenticated
+  `listNotebooks` — so such a call fails typecheck). A
   probe-only refusal (drift, 429, unreachable retry) therefore never
   resets the
   consecutive-auth-failure count. The one exception to contact-drives-
@@ -172,19 +176,20 @@ temp HOME for the headless child).
   envelope — the primitives classify verification-phase 401/429 into
   `verification-failed` because the mutation already acked) is counted
   instead, and reset-on-success is skipped for that op — the kernel's
-  per-IP FailCount advanced behind the transport success.
+  api-token bucket FailCount advanced behind the transport success.
 - **Toolsets** via `pi-tool-masking`: `gnubrain.read` (registered in
   `tools.ts`, three read tools) and `gnubrain.write` (`write.ts`, one
   `kb_write`). Write `requires` read — enabling writes cascades reads on.
   `/kb tools read|write|off` toggles them live.
 - **Write flows** (`writePrepare.ts` carries the ordered kernel-free entry
   ladder and dispatches edit / append / replace-section / delete /
-  delete-section / move; create is `writeCreate.ts`, append is
-  `writeAppend.ts`; `write.ts` is the tool
-  surface + registration; the widened `mode: move` words its two routes in
+  delete-section / move through their `write*.ts` mode modules; create is
+  `writeCreate.ts` (guard stops and draft staging in `writeCreateGuard.ts`);
+  the widened `mode: move` words its two routes in
   `writeMove.ts` (per-id) and `writeMoveSection.ts` (the batched section
   arm — every heading `blockId` routes there through the primitives'
-  `moveVerified` row-type dispatch, memberless or not)) are tool-schema
+  `moveVerified` row-type dispatch, memberless or not); `write.ts` is the
+  tool surface + registration) are tool-schema
   orchestration
   laced with session state: baselines seeding, spill receipts, move outlines,
   envelope wording. The kernel-coupled cores they compose —
@@ -220,16 +225,18 @@ temp HOME for the headless child).
   transport/verification/drift sentences, the anchor echoes
   (`appendAnchorEcho` / `moveAnchorEcho`), the `blockInDocRefusalKind`
   sentence — and the batched kernel route's shared doctrine in
-  `writeBatchedVerdicts.ts` — the refusal note, the repair-first leads
-  (`repairFirstLead` / `sameDocRepairFirstLead`), the
-  survivor/nothing-deleted skeletons (`batchedSurvivorMessage` /
-  `batchedNothingDeletedMessage`), the two shared truncation tails, and
+  `writeBatchedVerdicts.ts` — the refusal note, the repair-first caveat and
+  lead (`repairFirstCaveat` / `sameDocRepairFirstLead`), the
+  survivor/nothing-deleted envelopes (`batchedSurvivorEnvelope` /
+  `batchedNothingDeletedEnvelope`), the two shared truncation tails, and
   the post-walk-truncated receipt (`appliedButUnverifiedEnvelope`). The
   one frame shared across flows —
   the pre-judgment failure ladder (`mutationFailureEnvelope`, the one
-  async piece: it awaits the flow-supplied echo tail and takes the
-  flow's optional `refusalNote` for route residuals the shared frame
-  cannot know) — lives in `writeLadder.ts` beside its flow-side bindings
+  async piece: it awaits the flow-supplied echo tail and takes the flow's
+  optional `extra` verdict keys, `refusalNote` for route residuals the
+  shared frame cannot know, `transportRecovery` for flows with no doc
+  target, and `unconfirmedBlockIds` for the batched judged set) — lives in
+  `writeLadder.ts` beside its flow-side bindings
   (`mutationFailure` / `batchedMutationFailure`, plus the batched
   routes' shared refusal and unverified ladders —
   `batchedRefusalEnvelope` / `batchedUnverifiedEnvelope`); the echo
@@ -242,16 +249,17 @@ temp HOME for the headless child).
   the blind re-issue; the rethrow policy lives on its docstring. Each mode's own
   verdict sentences co-locate with
   that mode's flow — the composite survivor/nothing-deleted doctrine
-  (repair first, then by-id cleanup, never re-run replace-section) in
-  `writeReplaceSection.ts` (the batched
+  (conditional repair-first, then by-id cleanup, never re-run
+  replace-section) in `writeReplaceSection.ts` (the batched
   delete-section words its own recovery clauses beside its
   flow — the doctrine and the recovery clauses are each flow's own;
-  the sentence skeletons, the by-id-delete guard, the cause-free lead,
-  and the truncation tails are shared), and each
-  remaining mode composes its envelope frames from both halves.
-  Schema/shape in `writeSchema.ts`, grant gate in `writeConfirm.ts`, mint
-  policy in `writeGuard.ts` (`validateMintTitle` — wording only; the
-  mint-title kernel facts live in the primitives' `mintTitleProblem`).
+  the survivor/nothing-deleted envelopes, the conditional repair-first
+  caveat, the cause-free lead, and the truncation tails are shared), and
+  each remaining mode composes its envelope frames from both halves.
+  Schema/shape in `writeSchema.ts`, grant gate in `writeConfirm.ts`, title
+  policy preflight in `writeGuard.ts` (`validateTitlePreflight` — see
+  "Title policy" under Version coupling), create guard stops and draft
+  staging in `writeCreateGuard.ts`.
   Target resolution and the target-judgment wording in `writeTarget.ts`
   (`WriteFlowBase`/`WriteFlowInput`, `resolveDocTarget`, `headingInWalk`,
   `anchorRefusal`, `walkTruncatedMessage`).
@@ -289,7 +297,7 @@ temp HOME for the headless child).
 
 ## Version coupling
 
-The SiYuan version pin (`PINNED_SIYUAN_VERSION`, `"3.8.8"`), the drift probe
+The SiYuan version pin (`PINNED_SIYUAN_VERSION`, `"3.9.1"`), the drift probe
 (`probeKernel` → `KernelProbeResult`), and the pinned lock schedule
 (`authLockSeconds`) live in `siyuan-kernel-primitives`' `version.ts`; this repo
 consumes them through the read barrel — writes fail closed on `drift` (the
@@ -320,7 +328,7 @@ wholesale, then re-falsifies the changed facts in the primitives.
   as `stale`, named, never silently matched.
 - **Child order** — `getChildBlocks` returns document order →
   `firstChildContent` (`byId.ts`); repo keeps the near-match swallow
-  (`writeCreate.ts`): vanished candidate mid-scan → empty excerpt, kernel
+  (`writeCreateGuard.ts`): vanished candidate mid-scan → empty excerpt, kernel
   errors rethrown for classification.
 - **Doc targeting** — a block id passed as `docId` reads as absent
   (type-`'d'` root row), never normalized → `rootEcho` (`byId.ts`);
@@ -330,25 +338,37 @@ wholesale, then re-falsifies the changed facts in the primitives.
   `docBody`/`readDoc` (`body.ts`); repo surfaces it (`omittedEmpty`,
   `runRead`).
 - **Insert shape** — one `doOperations` entry per markdown insert, whole
-  body in its `data` → `insertVerified` (`write.ts`).
+  body in its `data`; the verified insert gates the held pre-walk's
+  provenance and the anchor's membership pre-mutation (`foreign-walk`,
+  `anchor-absent`) → `insertVerified` (`write.ts`); repo words the
+  refusals (`foreignWalkMessage`/`insertAnchorAbsentMessage`,
+  `writeAppend.ts`).
 - **`lsNotebooks` encrypted flag** — `encrypted` always present regardless
   of lock state → `resolveNotebooks` (`notebooks.ts`); repo keeps the
   rejection wording + warn-and-drop (`validation.ts`), pinned locally
   (`encryptedNotebook.live`).
-- **Delete scoping** — the kernel mutates by raw block id with no doc
-  scoping; membership judged per path in the primitives (`blockInDoc`;
-  caller-provenance over the enumeration walk) →
-  `delete.ts`/`deleteSection.ts`/`replace.ts`; refusal arms worded here
-  (`blockInDocRefusalKind`, `writeVerdicts.ts`).
-- **Delete generation** — 3.8.3 success no-op vs 3.8.4 "tree not found" →
+- **Block and doc scoping** — the kernel mutates by raw block id with no
+  doc scoping; block membership is judged per path in the primitives
+  (`blockInDoc` for single-block targets in `delete.ts`, caller-provenance
+  over the enumeration walk for the section-shaped flows in
+  `deleteSection.ts`/`replace.ts`), while doc-level targets gate on a
+  box-scoped `type='d'` blocks row polled over the convergence window
+  (`not-in-source`/`destination-not-in-source` for missing, block-id, or
+  other-notebook ids) → `deleteDocVerified` (`delete.ts`) and
+  `moveDocVerified` (`move.ts`); refusal arms worded here
+  (`blockInDocRefusalKind`, `docNotInSourceMessage`, `writeVerdicts.ts`).
+- **Delete ack semantics** — a delete can ack success without removing
+  the block (success no-op), while a vanished target throws the
+  synchronous "tree not found" error →
   `deleteBlockVerified`/`deleteDocVerified` (`delete.ts`); repo keeps the
   flow wording: kernel error verbatim with the fresh outline, a
   still-present verdict is an error, never an ok receipt.
 - **Section-delete batch** — one transaction of the N+1 deletes: commit-wait,
   whole-group rollback behind HTTP success (cause-free), sub-cliff silent
-  no-op, ≥32 bulk path voids the batch, rollback residue → repair-first
-  (`deleteSection.ts`/`batch.ts`); repo keeps the wording
-  (`writeDeleteSection.ts`, `writeDeleteSection.test.ts`) plus the
+  no-op, ≥32 bulk path voids the batch, a clean rollback restoring sources +
+  blocktree synchronously with queued SQL convergence, failed-restore/index
+  damage → repair-first (`deleteSection.ts`/`batch.ts`); repo keeps the
+  wording (`writeDeleteSection.ts`, `writeDeleteSection.test.ts`) plus the
   batched-route refusal note and the whole-judged-set unconfirmed payload.
 - **Heading-delete scope** — a heading delete removes only the heading;
   members survive, ownership moves to the preceding heading →
@@ -358,53 +378,75 @@ wholesale, then re-falsifies the changed facts in the primitives.
 - **Delete-freshness split** (policy, repo-owned) — block/section deletes
   ride the fresh precondition (the section over the WHOLE delete set);
   doc-delete is deliberately unguarded: container-level intent, the receipt
-  itemizes every lost block, no interposable refusal point without
+  itemizes the observed closure (the message says when the pre-delete walk
+  hit the depth bound and both the orphan-ref count and the block list
+  cover only the seen prefix), no interposable refusal point without
   duplicating the walk.
-- **Mint policy** — 512-rune truncation bound, `/` path-separator rule →
-  `mintTitleProblem`; repo keeps the wording (`validateMintTitle`,
-  `writeGuard.ts`), a superset claim over `normalizeDocTitle`.
+- **Create (ID-addressed)** — the client mints the NodeID and the kernel
+  resolves the parent under its create lock (`create.ts`; `createDocByParent`
+  with explicit `parentID: null` at root); title input is plain-string only.
+  The outcome carries structured evidence (`create-refused` reason + stage,
+  `create-committed` docId/reason/stage/completed, `create-unknown` and
+  `transport-unverified` mintedId, `document-mismatch` field/docId plus
+  actualId on id mismatches, `index-unconfirmed` docId) →
+  `createDocVerified` (`write.ts`); repo owns the agent-facing wording and
+  retry posture (`writeCreate.ts`). `indexUnavailable` is a retryable
+  pre-mutation refusal (the kernel gates before any source write and the
+  caller retries once `indexState` is ready).
+- **Title policy** — tool-side zero-kernel preflight in
+  `validateTitlePreflight` (`writeGuard.ts`): trim, refuse trimmed-empty,
+  and refuse `/` (stored verbatim by the kernel, ambiguous display path).
+  Every other title boundary — bare `.`/`..`, >512 runes, control
+  characters, normalization, format — is kernel-owned (`invalidTitle`/
+  `unsupportedTitleFormat`), surfacing through `create-refused` with the
+  kernel's message (the kernel never truncates or strips). The trimmed-empty
+  primitives refusal (`mint-title`) is defense-in-depth behind the preflight.
 - **Synchronous move rejection** — ancestor/identity moves rejected
-  synchronously (doc-level record, no echo tail) → `moveDocVerified`
-  (`move.ts`); repo keeps the record-shape wording, no pre-mutation
-  self-check of its own.
+  synchronously (doc-level record, no echo tail); doc-level moves also gate
+  source and destination through the shared doc-row scoping gate above →
+  `moveDocVerified` (`move.ts`); repo keeps the record-shape wording, no
+  pre-mutation self-check of its own.
 - **Widened section move** — heading `blockId` routes to the batched section
   sequence inside `moveVerified` (kernel-side logic all the primitives') →
   `moveSectionVerified` (`moveSection.ts`); repo keeps wording only
   (`writeMoveSection.ts`, `writeMoveSection.test.ts`): group-refusal
-  envelopes, the landed receipt led by the `destinationRelation` clause,
-  the section title + owner line, the
-  `landed-divergent`/unjudged-presence sentences, the `nothing-moved`
-  recovery (same-doc: retry once from fresh walks; cross-doc: heal the
-  SOURCE doc first, then re-issue once), and the batched-route refusal
-  note; widened-capability statement pinned in `writeSchema.test.ts`.
+  envelopes (including `empty-destination` — the kernel's `parentID`
+  fallback prepends, so a complete empty doc-end destination is refused),
+  the landed receipt led by the `destinationRelation` clause, the section
+  title + owner line, the `landed-divergent`/unjudged-presence sentences,
+  the `nothing-moved` recovery (retry once from fresh walks; failed-restore/
+  index-repair damage remains the conditional repair-first caveat), and the
+  batched-route refusal note;
+  widened-capability statement pinned in `writeSchema.test.ts`.
 - **Search window** — one `pageSize` window shared across every `paths`
   entry of a full-text search call → `keywordSearchBoxes` (`search.ts`);
   repo owns only resolve/echo/spill around the fan-out.
 - **Delete cascade** — a member's descendants cascade with it, so the batch
   deletes only the enumerated members → `deleteApply`
   (`sectionDeleteCore.ts`); repo keeps the composite survivor/nothing-deleted
-  wording (repair-first, never a re-run).
+  wording (repair-first for damaged-index states, never a re-run).
 - **`kb_query` description claims** — `sort` is a block-type weight, not
   display order; `hpath` a derived label, never an address
   (`QUERY_DESCRIPTION`, `tools.ts`; pinned locally, `tools.test.ts`).
 - **`kb_read` description claims** — the `(not targetable)` marker and
   `[unnamed]` fallback name the kernel's write-parent set
   (`TARGETABLE_CONTAINER_TYPES`; pinned locally, `tools.test.ts`).
-- **DML through the query endpoint** — since 3.8.4 a silent no-op in every
-  mode: not a mutation vector; the tool still rejects DML by shape
+- **DML through the query endpoint** — at 3.9.1 default and `multiple`
+  modes execute writes against the derived SQL index (never the live tree);
+  `mode:"readonly"` refuses them. The tool still rejects DML by shape
   (`sqlScope.ts`, pinned locally, `sqlScope.test.ts`).
 - **Breaker floor, probe, cooldown** (`gate.ts`) — version endpoint
   unauthenticated (live-pinned by `version.live`; surface/token-attachment
   half by `siyuan-kernel-api`'s `census.test.ts`); the probe runs on the
   raw client the gate hands the op, never breaker contact; a 429 arms
   `authLockDodge` (session state in `breaker.ts`) and calls inside a lock
-  extend it. Repo pins its half: the 429-accounting seam
-  (`breaker.test.ts`), the structural-contact policy (`gate.test.ts`), the
+  on the api-token bucket extend it. Repo pins its half: the 429-accounting
+  seam (`breaker.test.ts`), the structural-contact policy (`gate.test.ts`), the
   trap (`kernelContact.ts`, `kernelContact.test.ts`).
 - **Verbatim title** — titles store verbatim in `blocks.content` (the
-  escaped form lives only in `blocks.ial`, unqueried by the guard);
-  `writeGuard.ts` wording, falsified by the primitives' title round-trip
-  live case.
+  escaped form lives only in `blocks.ial`, unqueried by the guard) →
+  `findTitleMatches` (`titleGuard.ts`); repo keeps the slash-clause wording
+  (`writeGuard.ts`), falsified by the primitives' title round-trip live case.
 - **WITH permitted** — the readonly layer permits CTEs, so rung 1 is the
   only defense against WITH shadowing an allowlisted table (`sqlScope.ts`;
   standing exception, pinned locally, `sqlScope.test.ts`).
@@ -466,8 +508,9 @@ the live kernel on an upgrade pass.
   `fileParallelism: false` and an explicit `INTEGRATION_ORDER` in
   `vitest.config.ts`. The throttle schedule pin — and its one lock-arming
   live case — lives in the primitives' live suite (`throttle.live`, run
-  last there); no case in this repo's live suite arms the kernel's per-IP
-  lock (the extension's dodge wiring is unit-pinned in `breaker.test.ts`).
+  last there); no case in this repo's live suite arms the api-token
+  auth lock for this IP (the extension's dodge wiring is unit-pinned in
+  `breaker.test.ts`).
 - Unit tests use `__tests__/helpers/fakePi.ts` and SQL-routed kernel stubs
   (`__tests__/unit/writeHarness.ts` is the `kb_write` flow harness;
   `index.test.ts` drives `kb_write` through the real `register()`).
@@ -478,7 +521,7 @@ the live kernel on an upgrade pass.
   asserts kernel landing shape (`writePlacement.live` does, via the
   primitives' own predicates), the fact it exercises is falsified
   down-repo, never solely here.
-- The integration suite needs a live SiYuan 3.8.8 kernel and self-skips
+- The integration suite needs a live SiYuan 3.9.1 kernel and self-skips
   (`describe.skipIf`) unless `SIYUAN_INTEGRATION=1`. It mints two disposable
   notebooks per run and asserts teardown leaves no strays — point it at a
   kernel you can safely mutate, never CI.

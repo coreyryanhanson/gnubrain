@@ -11,6 +11,9 @@
 	"author": "Corey Ryan Hanson",
 	"license": "AGPL-3.0-or-later",
 	"type": "module",
+	"engines": {
+		"node": ">=22.22.1"
+	},
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/coreyryanhanson/gnubrain.git"
@@ -45,7 +48,7 @@
 		"node-sql-parser": "5.4.0",
 		"pi-input": "0.1.1",
 		"pi-tool-masking": "2.1.0",
-		"siyuan-kernel-primitives": "0.1.0"
+		"siyuan-kernel-primitives": "0.2.0"
 	},
 	"devDependencies": {
 		"@earendil-works/pi-coding-agent": "^1.2.0",

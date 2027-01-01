@@ -36,18 +36,11 @@ import {
 	UNCONFIRMED_SET_RECONCILE,
 } from "./writeBatchedVerdicts.js";
 
-/** Replace-section's recovery clause — a per-flow composite over the
- * shared batched-route doctrine (canonical home: writeBatchedVerdicts.ts,
- * the repair-first lead and the index-damage clause): the by-id cleanup
- * once the repair write has landed, and the one thing delete-section can
- * say only in the negative: never re-run replace-section — the
- * replacement is already in place, so a re-issue would insert a second
- * copy. Both survivor-shaped outcomes (`members-survived` and
- * `nothing-deleted`) carry it: `nothing-deleted` read as "nothing
- * happened, try again" would duplicate the section — the exact hazard
- * the negative clause exists to prevent. The sentences themselves are
- * the shared batched skeletons — the doctrine is per-flow, the skeleton
- * is not. */
+/** Replace-section's recovery clause over the shared
+ * `sameDocRepairFirstLead`: conditional by-id cleanup plus the
+ * never-re-run clause (the replacement is already in place, so a re-issue
+ * would insert a second copy). Both survivor-shaped outcomes
+ * (`members-survived` and `nothing-deleted`) carry it. */
 const replaceRecoveryClause =
 	sameDocRepairFirstLead +
 	"delete the surviving old-section block(s) by id — never re-run replace-section: the replacement is already in place, so a re-issue would insert a second copy";
@@ -242,16 +235,13 @@ export async function runReplaceSectionMode(
 						});
 					}
 					case "nothing-deleted": {
-						// All-or-nothing arm — cause-free by design; the
-						// composite doctrine prevents the "nothing
-						// happened, try again" misread that would
-						// duplicate the section. The outline tail IS the
-						// walk evidence.
+						// Cause-free arm; the composite doctrine prevents the
+						// "nothing happened, try again" misread that would
+						// duplicate the section. The outline tail IS the walk
+						// evidence.
 						return batchedNothingDeletedEnvelope({
 							mode: "replace-section",
 							observation: `the whole old section still present beside the replacement (block '${verdict.insertedId}')`,
-							guard:
-								"do NOT delete the old-section block(s) by id before a repair write",
 							recovery: replaceRecoveryClause,
 							walk: leg.postWalk,
 							kb: name,

@@ -31,7 +31,7 @@ import {
 } from "./writeVerdicts.js";
 import {
 	appliedButUnverifiedEnvelope,
-	repairFirstLead,
+	repairFirstCaveat,
 	SILENT_BATCH_CAUSE_CLAUSE,
 } from "./writeBatchedVerdicts.js";
 import {
@@ -117,6 +117,11 @@ function moveSectionRefusalEnvelope(
 			outcome.refusal satisfies never;
 			break;
 		}
+		case "empty-destination":
+			return refusedEnvelope(
+				`cannot move the section under heading '${outcome.blockId}' — the destination document (${outcome.destRootId}) has no root-level block to anchor after (the destination walk is complete but empty); a parentID fallback would prepend at the document's start`,
+				{ kb: name },
+			);
 		case "own-closure":
 			return refusedEnvelope(
 				outcome.toHeadingId === outcome.blockId
@@ -160,25 +165,15 @@ const REISSUE_ONCE_CLAUSE =
 
 /** The `nothing-moved` sentence — the cause-free silent-rollback arm. It
  * leads with the observation and branches recovery on sameDoc, a fact the
- * flow already holds — never on a re-read: the rollback residue is
- * invisible to every read the tool surface issues (SQL and the doc walk
- * hold the pre-move truth; only by-ID resolution sees the wrong-root rows),
- * so a distinguishing re-read cannot be made. Same-doc: the rollback is
- * the mild case — ids stay resolvable, retry once from fresh walks.
- * Cross-doc: heal the SOURCE doc first (the tree that actually contains
- * the moved nodes — a destination write never walks them), then re-issue
- * once; never re-issue before the heal (a re-issued batch over residue
- * trips its own skip arms and rolls back again). */
+ * flow already holds — never on a re-read; clean rollback vs damaged-index
+ * repair is carried by `repairFirstCaveat`. */
 function moveSectionNothingMovedMessage(
 	sameDoc: boolean,
 	doc: DocTarget,
 ): string {
 	const recovery = sameDoc
-		? `the rollback leaves the doc intact and every id resolvable — re-fetch the outline (kb_read), then ${REISSUE_ONCE_CLAUSE}`
-		: `${repairFirstLead(
-				`the SOURCE doc '${doc.title}'`,
-				"any other kb_write edit in it re-upserts the moved blocks' index rows — they resolve as not-found until then; a write to the destination doc heals nothing",
-			)}${REISSUE_ONCE_CLAUSE}`;
+		? `the clean rollback leaves the doc intact and every id resolvable; ${repairFirstCaveat("this doc", "it re-upserts the index rows")} — re-fetch the outline (kb_read), then ${REISSUE_ONCE_CLAUSE}`
+		: `the clean rollback restores the SOURCE doc '${doc.title}' and its blocktree synchronously (SQL converges asynchronously) — every id resolves immediately; ${repairFirstCaveat("the SOURCE doc", "it re-upserts the moved blocks' index rows")} — re-fetch the outline (kb_read), then ${REISSUE_ONCE_CLAUSE}`;
 	return (
 		`move did not apply: nothing was moved — the batch rolled back ` +
 		`silently behind HTTP success (${SILENT_BATCH_CAUSE_CLAUSE}); ${recovery}`

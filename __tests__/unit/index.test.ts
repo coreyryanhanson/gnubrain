@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+	authLockSeconds,
 	SiYuanAuthError,
 	SiYuanRateLimitError,
 	PINNED_SIYUAN_VERSION,
@@ -14,6 +15,8 @@ import {
 } from "../helpers/fakePi.js";
 import { READ_TOOLSET_ID, WRITE_TOOLSET_ID } from "../../toolsetIds.js";
 import { GRANT_SESSION, GRANT_YES } from "../../writeConfirm.js";
+
+const COOLDOWN_ADVANCE_MS = authLockSeconds(7) * 1000 + 1_000;
 
 const GLOBAL_SETTINGS = JSON.stringify({
 	gnubrain: {
@@ -44,7 +47,7 @@ function deps(options?: {
 			return options?.global ?? GLOBAL_SETTINGS;
 		},
 		// Probe-only stub: these tests exercise validation paths, never a
-		// write/read method, so the full WriteKernelClient shape is unexercised.
+		// write/read method, so the full SessionKernelClient shape is unexercised.
 		createClient: () =>
 			({
 				baseUrl: "http://127.0.0.1:6806",
@@ -389,7 +392,7 @@ describe("index wiring", () => {
 			// The cooldown is read fresh at paint time: the next tool result
 			// after the deadline repaints healthy (calls succeed again).
 			locked = false;
-			await vi.advanceTimersByTimeAsync(61_000);
+			await vi.advanceTimersByTimeAsync(COOLDOWN_ADVANCE_MS);
 			const after = await runToolDetails(
 				"kb_query",
 				{ kb: ["dev"], sql: "SELECT id FROM blocks" },
@@ -461,7 +464,7 @@ describe("index wiring", () => {
 			// After the lock expires, calls refuse with the rate-limit skip named
 			// — never "stale or encrypted" — until /kb status re-validates for real.
 			locked = false;
-			await vi.advanceTimersByTimeAsync(61_000);
+			await vi.advanceTimersByTimeAsync(COOLDOWN_ADVANCE_MS);
 			const afterLock = await runToolDetails(
 				"kb_query",
 				{ kb: ["dev"], sql: "SELECT id FROM blocks" },
@@ -567,8 +570,7 @@ describe("index wiring", () => {
 
 		// New session in the same process: the denial is forgotten — the
 		// re-request reaches a fresh dialog, and a Yes lets the write proceed
-		// past the grant gate (the stub's empty kernel fails it later — the
-		// point here is that it is no longer the terminal refusal).
+		// past the grant gate (the stub's empty kernel fails it later).
 		await fire("session_shutdown", ctx);
 		await fire("session_start", ctx);
 		answer = "Yes";

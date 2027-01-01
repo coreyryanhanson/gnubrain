@@ -4,7 +4,8 @@
 // notebooks.live suite; what remains here is the tool surface: the startup
 // rejection wording, the dropped-KB scope, zero SQL from validation, and
 // zero round-trips on the refused tool call. Nothing in this file arms the
-// kernel's per-IP lock, so its position is convention, not load-bearing.
+// kernel's api-token auth lock for this IP, so its position is convention,
+// not load-bearing.
 // The case needs SIYUAN_ENCRYPTED_PASSWORD and an encryption-enabled
 // workspace (the one-time enable is a user action in SiYuan's own UI — the
 // extension never manages the key domain).
@@ -27,7 +28,13 @@ import {
 	runSessionValidation,
 	type SessionValidation,
 } from "../../validation.js";
-import { BASE_URL, INTEGRATION, LIVE_TIMEOUT, TOKEN } from "./harness.js";
+import {
+	BASE_URL,
+	INTEGRATION,
+	LIVE_TIMEOUT,
+	TOKEN,
+	waitNotebookReady,
+} from "./harness.js";
 
 const ENCRYPTED_PASSWORD = process.env.SIYUAN_ENCRYPTED_PASSWORD ?? "";
 
@@ -132,6 +139,7 @@ describe.skipIf(!INTEGRATION || TOKEN === "")("encrypted-notebook", () => {
 			);
 			const plain = await client.createNotebook(`gnubrain-it-plain-${stamp}`);
 			await client.openNotebook(plain.id);
+			await waitNotebookReady(client, plain.id);
 			// A doc in the plain fixture so its tool call has a real target; the
 			// encrypted KB gets nothing — its tools must never fire.
 			const plainDocId = await client.createDocWithMarkdown({

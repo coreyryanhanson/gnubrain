@@ -1,8 +1,8 @@
 // The ordered kernel-free ladder of the kb_write entry, then the probe
 // gate and the mode dispatch. Standalone from the tool registration
 // (write.ts) so the ordering pins — file read before the probe gate,
-// drift refusal before the grant, grant before the probe gate, mint
-// before the grant — are a unit under test, not an inline closure.
+// drift refusal before the grant, grant before the probe gate, title
+// preflight before the grant — are a unit under test, not an inline closure.
 
 import { stat as fsStat, readFile as fsReadFile } from "node:fs/promises";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -12,6 +12,7 @@ import {
 	staticDriftRefusal,
 	type ProbeHandle,
 	type SessionHooks,
+	type SessionKernelClient,
 } from "./gate.js";
 import { resolveBox } from "./kbScope.js";
 import type { SessionValidation } from "./validation.js";
@@ -29,12 +30,12 @@ import {
 	modeVerdict,
 	type WriteParams,
 } from "./writeSchema.js";
-import { validateMintTitle } from "./writeGuard.js";
+import { validateTitlePreflight } from "./writeGuard.js";
 import type { WriteKernelClient } from "siyuan-kernel-primitives/write";
 
 /** Session hooks the write tool adds to the shared SessionHooks seam:
  * the per-KB write-grant state and the injectable body-file read. */
-export interface WriteToolHooks extends SessionHooks<WriteKernelClient> {
+export interface WriteToolHooks extends SessionHooks<SessionKernelClient> {
 	/** Session-scoped per-KB write-grant state — same lifecycle class as the
 	 * breaker. */
 	grantState: WriteGrantState;
@@ -44,7 +45,7 @@ export interface WriteToolHooks extends SessionHooks<WriteKernelClient> {
 }
 
 /** Ordered kernel-free steps of the kb_write entry (mode-target shape →
- * body resolve → KB resolution → mint-title validation → static drift
+ * body resolve → KB resolution → title preflight → static drift
  * refusal → grant dialog), then the probe gate → flow dispatch. */
 export async function prepareWrite(
 	p: WriteParams,
@@ -92,13 +93,13 @@ export async function prepareWrite(
 	// KB resolution: local map lookup, zero kernel calls.
 	const name = names[0] as string;
 	const boxId = resolveBox(name, validation);
-	// Create's mint-title validation: kernel-free, part of the same shape
-	// leg that must precede the grant dialog.
+	// Create's title preflight: kernel-free, part of the same shape leg
+	// that must precede the grant dialog.
 	let title = "";
 	if (verdict.mode === "create") {
-		const mint = validateMintTitle(verdict.params.topic);
-		if (!mint.ok) return refusedEnvelope(mint.message);
-		title = mint.title;
+		const preflight = validateTitlePreflight(verdict.params.topic);
+		if (!preflight.ok) return refusedEnvelope(preflight.message);
+		title = preflight.title;
 	}
 	// Static drift refusal before the grant dialog: kernel-free and cached
 	// (probe === "drift" decides from session state alone), so a drifted

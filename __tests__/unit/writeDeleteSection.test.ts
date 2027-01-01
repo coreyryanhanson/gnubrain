@@ -2,11 +2,12 @@
 // the registered kb_write definition on a fake-pi harness with a
 // SQL-routed kernel stub. The kernel-coupled facts the batched sequence
 // rests on (commit-wait at ack, the sub-cliff silent no-op, the ≥32
-// bulk path's fail-closed rollback, the rollback residue's repair-first
-// recovery, the batch's op derivation) are falsified down-repo (the
-// primitives' suites and the layer-1 probe suite); these cases pin the
-// tool surface: the arm→payload mapping, the guard's real mechanisms,
-// and the walk-partition wording per arm.
+// bulk path's fail-closed rollback, a clean rollback's synchronous
+// source + blocktree restore with queued SQL convergence, the
+// damaged-index repair-first guard, the batch's op derivation) are falsified
+// down-repo (the primitives' suites and the layer-1 probe suite); these
+// cases pin the tool surface: the arm→payload mapping, the guard's real
+// mechanisms, and the walk-partition wording per arm.
 
 import { describe, expect, it } from "vitest";
 import { SiYuanApiError, SiYuanNetworkError } from "siyuan-kernel-primitives";
@@ -99,8 +100,11 @@ describe("delete-section", () => {
 		// the route's wording, not this run's observation.)
 		expect(result.message).toContain("may have committed");
 		// No receipt: the batch is one call — nothing is known to have
-		// landed, and the tree stub confirms nothing was.
+		// landed, and the tree stub confirms nothing was. The whole judged
+		// set rides unconfirmedBlockIds: the refusal is not proof the batch
+		// did not commit.
 		expect(result.deletedBlockIds).toBeUndefined();
+		expect(result.unconfirmedBlockIds).toEqual(["h1", "p1", "h2", "p2"]);
 		expect(result.outline).toBeDefined();
 		expect(calls.filter((c) => c.method === "transact")).toHaveLength(1);
 		expect(childrenFor["d-doc"]).toHaveLength(5);
@@ -149,7 +153,7 @@ describe("delete-section", () => {
 		expect(result.deletedBlockIds).toBeUndefined();
 	});
 
-	it("nothing-deleted: a rolled-back batch acks success with every section block still present — cause-free wording, repair-first guidance", async () => {
+	it("nothing-deleted: a rolled-back batch acks success with every section block still present — cause-free wording, damaged-index repair-first guidance", async () => {
 		// Every op silently no-ops (the rollback shape: the walk certifies
 		// the "nothing" claim the ack cannot). The kernel reports no batch
 		// failure reason over HTTP — the wording must not pretend otherwise.
@@ -164,7 +168,9 @@ describe("delete-section", () => {
 		expect(result.message).toContain("nothing was deleted");
 		expect(result.message).toContain("no reason over HTTP");
 		expect(result.message).toContain("re-issue this whole-section delete ONCE");
-		expect(result.message).toContain("by id");
+		expect(result.message).toContain(
+			"if the restore failed or index repair is marked dirty",
+		);
 		// The primitive's judged order — heading first, then the closure.
 		expect(result.judgedBlockIds).toEqual(["h1", "p1", "h2", "p2"]);
 		expect(result.outline).toBeDefined();
@@ -245,8 +251,9 @@ describe("delete-section", () => {
 		expect(result.message).toContain("heading is gone");
 		expect(result.message).toContain("delete the surviving block(s) by id");
 		// The whole-section delete is never re-issued: the recovery words
-		// repair first, then by-id cleanup — a re-issued batch over residue
-		// trips its own skip arms and rolls back again.
+		// conditional repair first, then by-id cleanup — damaged-index
+		// residue makes by-id deletes silently no-op, and a re-issued batch
+		// over surviving ids trips its own skip arms and rolls back again.
 		expect(result.message).not.toContain(
 			"re-issue this whole-section delete ONCE",
 		);

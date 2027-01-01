@@ -222,9 +222,9 @@ export async function runSessionValidation(input: {
 		// Fail-closed: the only throw site is the listing call itself, which
 		// precedes resolution — the valid set is untouched/empty; every tool
 		// call's `kb` name is rejected as not-in-scope until /kb status recovery
-		// re-runs validation. A 429 here is the kernel's live per-IP lock
-		// (reachable at startup: the in-process cooldown is deliberately not
-		// persisted), so the refusal must name the lock, not "stale or
+		// re-runs validation. A 429 here is the kernel's live api-token bucket
+		// lock (reachable at startup: the in-process cooldown is deliberately
+		// not persisted), so the refusal must name the lock, not "stale or
 		// encrypted", and the served Retry-After arms the local cooldown —
 		// otherwise no op ever observes the 429 (the gate refuses on the kb
 		// name first) and the session stays kb-dead, wrongly attributed, until
