@@ -10,10 +10,11 @@
 
 ### Breaking Changes
 
-- `/kb` vocabulary is reserved: `on`, `off`, `read`, `write`, and `status` are
-  rejected as KB names at config load, like `all` and `tools`. Rename the KB.
-- `--`-prefixed tokens in `/kb` input are flags, so a KB named `--foo` can no
-  longer be addressed via `/kb`. Rename it.
+- **`/kb` vocabulary is reserved** — `on`, `off`, `read`, `write`, and
+  `status` are rejected as KB names at config load, like `all` and `tools`.
+  Rename the KB.
+- **`--`-prefixed tokens are flags** — a KB named `--foo` can no longer be
+  addressed via `/kb`. Rename it.
 - **Node requirement raised to 22.22.1** — required by
   `siyuan-kernel-primitives` 0.2.0; Node 20 is past end of life.
 - **`kb_write` `create` is now ID-addressed** — the kernel resolves
@@ -22,13 +23,14 @@
 
 ### Added
 
-- **Command completion.** `/kb` completes its fixed vocabulary, `--help`, and
-  live KB names at the free `<name>` position — dropped KBs are never offered.
+- **Command completion** — `/kb` completes its fixed vocabulary, `--help`,
+  and live KB names at the free `<name>` position; dropped KBs are never
+  offered.
 - **`--help` at every tier** — renders the root page, the `tools` family page,
   or a specific rule's page.
-- `/kb status` prints the active scope, warnings, available-but-off KBs, and
-  toolset state, and re-validates the session — the recovery path after a
-  breaker trip, config fix, or 429 cooldown.
+- **`/kb status` reports state** — prints the active scope, warnings,
+  available-but-off KBs, and toolset state, and re-validates the session; the
+  recovery path after a breaker trip, config fix, or 429 cooldown.
 
 ### Changed
 
@@ -47,20 +49,20 @@
   or missing anchor (`foreign-walk`, `anchor-absent`); section moves refuse
   an empty doc-end destination (`empty-destination`).
 - **`/kb` now runs on [`pi-input`](https://github.com/coreyryanhanson/pi-input)
-  0.1.1** (new regular runtime dependency), which owns tokenization, dispatch,
+  0.1.1** — new regular runtime dependency; it owns tokenization, dispatch,
   completions, and help/refusal wording.
-- Bare `/kb` now shows the root help page and bare `/kb tools` the tools
-  family help; use `/kb status` for the state summary.
-- `/kb` help and refusals render locally with no settings read or kernel call;
-  only `/kb status` and the toggles re-validate. Recovery pointers in warnings
-  and refusals now say `/kb status` instead of `/kb`.
-- `/kb` refusals name the specific mistake — unknown flag, missing or mistyped
-  verb, unknown or extra `tools` word, unknown input — instead of one usage
-  line.
-- Quoted tokens in `/kb` input are unquoted before routing: `/kb "my kb" on`
-  addresses the KB `my kb`.
-- Repeated names in `defaultKBs` or a persisted scope are deduped; a duplicate
-  previously ran the search fan-out twice.
+- **Bare `/kb` shows help** — bare `/kb` renders the root help page and bare
+  `/kb tools` the tools family help; use `/kb status` for the state summary.
+- **`/kb` help and refusals render locally** — no settings read or kernel
+  call; only `/kb status` and the toggles re-validate. Recovery pointers in
+  warnings and refusals now say `/kb status` instead of `/kb`.
+- **`/kb` refusals name the specific mistake** — unknown flag, missing or
+  mistyped verb, unknown or extra `tools` word, unknown input — instead of one
+  usage line.
+- **Quoted `/kb` tokens are unquoted** — `/kb "my kb" on` addresses the KB
+  `my kb`.
+- **Repeated names are deduped** — duplicates in `defaultKBs` or a persisted
+  scope previously ran the search fan-out twice.
 
 ## [0.1.0] - 2026-10-26
 
