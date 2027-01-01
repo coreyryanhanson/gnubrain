@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2027-01-01
+
 ### New Features
 
 - **Tab completion and `--help` across `/kb`** — typing the command now offers
