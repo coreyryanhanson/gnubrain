@@ -20,7 +20,8 @@
 	},
 	"files": [
 		"*.ts",
-		"!vitest.config.ts"
+		"!vitest.config.ts",
+		"CHANGELOG.md"
 	],
 	"pi": {
 		"extensions": [
